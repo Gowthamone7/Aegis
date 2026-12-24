@@ -315,9 +315,15 @@ def test_groq_error_logging_redacts_api_key(caplog):
     cm, _ = _make_async_client_mock([httpx.NetworkError(f"failed with key {fake_secret}")])
     provider = GroqModelProvider(api_key=fake_secret, max_retries=1)
 
-    with caplog.at_level(logging.WARNING, logger="eka.providers.groq"):
-        with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
-            res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+    logger = logging.getLogger("eka.providers.groq")
+    prev_disabled = logger.disabled
+    logger.disabled = False
+    try:
+        with caplog.at_level(logging.WARNING, logger="eka.providers.groq"):
+            with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+                res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+    finally:
+        logger.disabled = prev_disabled
 
     assert res.fallback_used is True
     assert fake_secret not in caplog.text

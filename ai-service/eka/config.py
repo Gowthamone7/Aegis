@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BASE_DIR = Path(__file__).resolve().parent.parent
@@ -35,11 +35,14 @@ class Settings(BaseSettings):
     ollama_model: str = Field(
         default="llama3.2", alias="OLLAMA_MODEL"
     )
+    ollama_embed_model: str = Field(
+        default="nomic-embed-text", alias="OLLAMA_EMBED_MODEL"
+    )
     llm_timeout: float = Field(default=20.0, alias="LLM_TIMEOUT")
     llm_max_retries: int = Field(default=3, alias="LLM_MAX_RETRIES")
 
     # ── Embeddings ────────────────────────────────────────────────────────────
-    embeddings: Literal["hashing", "fastembed"] = Field(
+    embeddings: Literal["hashing", "fastembed", "ollama"] = Field(
         default="hashing", alias="EMBEDDINGS"
     )
 
@@ -63,6 +66,9 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="sqlite:///./eka.db", alias="DATABASE_URL"
     )
+    seed_demo_users: bool = Field(
+        default=False, alias="SEED_DEMO_USERS"
+    )
 
     # ── Environment ───────────────────────────────────────────────────────────
     env: Literal["dev", "staging", "prod"] = Field(default="dev", alias="ENV")
@@ -76,6 +82,15 @@ class Settings(BaseSettings):
     @classmethod
     def _clamp_threshold(cls, v: float) -> float:
         return max(0.0, min(1.0, float(v)))
+
+    @model_validator(mode="after")
+    def _validate_jwt_secret(self) -> "Settings":
+        if self.env in ("staging", "prod"):
+            if self.jwt_secret == "changeme-dev-only" or len(self.jwt_secret.encode("utf-8")) < 32:
+                raise ValueError(
+                    "JWT_SECRET must be set to a strong secret (>= 32 bytes) in staging/prod."
+                )
+        return self
 
     def get_github_repos(self) -> dict[str, str]:
         """Parse GITHUB_REPOS env string into {tenant: owner/repo}."""

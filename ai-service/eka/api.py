@@ -33,11 +33,14 @@ from .auth import (
     UserContext,
     create_token,
     get_current_user,
+    hash_password,
+    require_role,
     verify_password,
     DEVELOPER,
     MANAGER,
     VIEWER,
     ADMIN,
+    VALID_ROLES,
 )
 from .db import (
     SessionLocal,
@@ -99,6 +102,41 @@ class DecisionRequest(BaseModel):
     reason: Optional[str] = "Approved by manager"
 
 
+class SignupRequest(BaseModel):
+    username: str
+    password: str
+    tenant: str
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+
+
+class ProfileUpdateRequest(BaseModel):
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class RoleUpdateRequest(BaseModel):
+    role: str
+
+
+def _serialize_user(user: User) -> Dict[str, Any]:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "tenant": user.tenant,
+        "role": user.role,
+        "display_name": user.display_name,
+        "email": user.email,
+        "created_at": user.created_at.isoformat() if getattr(user, "created_at", None) else None,
+        "updated_at": user.updated_at.isoformat() if getattr(user, "updated_at", None) else None,
+    }
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Authentication & Health
 # ─────────────────────────────────────────────────────────────────────────────
@@ -147,6 +185,148 @@ async def login_route(request: Request):
 def login(req: LoginRequest):
     """Direct helper for unit tests and internal calls."""
     return _do_login(req.username, req.password)
+
+
+@app.post("/api/auth/signup", status_code=status.HTTP_201_CREATED)
+def signup(req: SignupRequest):
+    """Self-service registration — always assigns lowest-privilege 'developer' role."""
+    username = req.username.strip()
+    tenant = req.tenant.strip().lower()
+    if len(username) < 3 or len(username) > 120:
+        raise HTTPException(status_code=400, detail="Username must be between 3 and 120 characters")
+    if not tenant or len(tenant) > 80:
+        raise HTTPException(status_code=400, detail="Tenant must be between 1 and 80 characters")
+    if len(req.password) < 10:
+        raise HTTPException(status_code=400, detail="Password must be at least 10 characters")
+
+    with SessionLocal() as db:
+        existing = db.query(User).filter(User.username == username).first()
+        if existing is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
+
+        user = User(
+            username=username,
+            pw_hash=hash_password(req.password),
+            tenant=tenant,
+            role=DEVELOPER,
+            display_name=(req.display_name.strip() or None) if req.display_name is not None else None,
+            email=(req.email.strip() or None) if req.email is not None else None,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        user_data = _serialize_user(user)
+        append_audit(
+            db,
+            tenant=tenant,
+            actor=username,
+            action="USER_SIGNUP",
+            detail=f"User '{username}' registered with role '{DEVELOPER}'",
+        )
+
+    token = create_token(user_data["username"], user_data["tenant"], user_data["role"])
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": user_data,
+    }
+
+
+@app.get("/api/users/me")
+def get_my_profile(current_user: UserContext = Depends(get_current_user)):
+    """Return authenticated user's profile (never exposes pw_hash)."""
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == current_user.username).first()
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        return _serialize_user(user)
+
+
+@app.patch("/api/users/me")
+def update_my_profile(
+    req: ProfileUpdateRequest,
+    current_user: UserContext = Depends(get_current_user),
+):
+    """Update only display_name and/or email for the authenticated user."""
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == current_user.username).first()
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        if "display_name" in req.model_fields_set:
+            user.display_name = req.display_name.strip() if req.display_name else None
+        if "email" in req.model_fields_set:
+            user.email = req.email.strip() if req.email else None
+        user.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(user)
+        return _serialize_user(user)
+
+
+@app.post("/api/users/me/password")
+def change_my_password(
+    req: PasswordChangeRequest,
+    current_user: UserContext = Depends(get_current_user),
+):
+    """Change authenticated user's password after verifying current_password."""
+    if len(req.new_password) < 10:
+        raise HTTPException(status_code=400, detail="New password must be at least 10 characters")
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == current_user.username).first()
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        if not verify_password(req.current_password, user.pw_hash):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
+
+        user.pw_hash = hash_password(req.new_password)
+        user.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        append_audit(
+            db,
+            tenant=user.tenant,
+            actor=user.username,
+            action="USER_PASSWORD_CHANGED",
+            detail=f"User '{user.username}' changed their password",
+        )
+        return {"status": "password_updated"}
+
+
+@app.patch("/api/users/{user_id}/role")
+def update_user_role(
+    user_id: int,
+    req: RoleUpdateRequest,
+    current_user: UserContext = Depends(require_role(ADMIN, MANAGER)),
+):
+    """Promote/demote a user with strict RBAC and tenant boundary enforcement."""
+    new_role = req.role.strip().lower()
+    if new_role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role '{req.role}'. Must be one of {sorted(VALID_ROLES)}")
+
+    with SessionLocal() as db:
+        target = db.query(User).filter(User.id == user_id).first()
+        if target is None:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        if current_user.role == MANAGER:
+            if target.tenant != current_user.tenant:
+                raise HTTPException(status_code=403, detail="Cannot modify users outside your tenant")
+            if target.role == ADMIN or new_role == ADMIN:
+                raise HTTPException(status_code=403, detail="Managers cannot modify or assign the admin role")
+
+        old_role = target.role
+        target.role = new_role
+        target.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(target)
+        user_data = _serialize_user(target)
+        append_audit(
+            db,
+            tenant=target.tenant,
+            actor=current_user.username,
+            action="USER_ROLE_UPDATED",
+            detail=f"User '{target.username}' role changed {old_role} -> {new_role} (tenant={target.tenant})",
+        )
+        return user_data
 
 
 

@@ -18,7 +18,7 @@ from .config import settings
 from .store import get_store
 from .security import sanitize_input, detect_injection, verify_citations, sanitize_for_output
 from .llm import get_llm, LLMResponse
-from .policy import check_policy, PolicyDecision
+from .policy import check_policy, PolicyDecision, get_tool_class
 from .tools import GitHubTool, SlackTool, RepoReader
 from .db import SessionLocal, Incident, Approval, append_audit
 
@@ -137,6 +137,10 @@ def reasoning_agent(state: Dict[str, Any]) -> Dict[str, Any]:
         resp.citations = []
         resp.confidence = 0.0
 
+    # Scrub any secrets/PII from LLM-generated fields before persisting or opening PRs
+    resp.diagnosis = sanitize_for_output(resp.diagnosis or "")
+    resp.fix_description = sanitize_for_output(resp.fix_description or "")
+
     state["llm_response"] = resp.to_dict()
     state["confidence"] = resp.confidence
     
@@ -160,6 +164,14 @@ def security_agent(state: Dict[str, Any]) -> Dict[str, Any]:
     citations = llm_resp.get("citations", [])
     injection = state.get("injection_detected", False)
     escalate = state.get("escalate_flag", False)
+
+    # 0. Defensively redact secrets/PII from LLM output before policy/persistence
+    if isinstance(llm_resp, dict):
+        if llm_resp.get("diagnosis"):
+            llm_resp["diagnosis"] = sanitize_for_output(str(llm_resp["diagnosis"]))
+        if llm_resp.get("fix_description"):
+            llm_resp["fix_description"] = sanitize_for_output(str(llm_resp["fix_description"]))
+        state["llm_response"] = llm_resp
 
     # 1. Block immediately if injection detected
     if injection:
@@ -188,21 +200,30 @@ def security_agent(state: Dict[str, Any]) -> Dict[str, Any]:
         })
         return state
 
-    # 3. Check similarity thresholds and policy engine
+    # 3. Check similarity thresholds and deterministic RBAC/tool policy engine
     if escalate or top_score < settings.t_partial:
         state["policy_decision"] = "BLOCK"
         state["policy_reason"] = f"Low similarity ({top_score:.2f} < {settings.t_partial:.2f}): escalated to human review"
         state["status"] = "ESCALATED"
-    elif top_score < settings.t_match:
-        # Partial match -> Requires manager confirmation
-        state["policy_decision"] = "CONFIRM"
-        state["policy_reason"] = f"Partial confidence ({top_score:.2f}): requires Manager approval"
-        state["status"] = "AWAITING_APPROVAL"
     else:
-        # High confidence match -> Allow automatic PR creation
-        state["policy_decision"] = "ALLOW"
-        state["policy_reason"] = f"High confidence match ({top_score:.2f} >= {settings.t_match:.2f}) with verified citations"
-        state["status"] = "ALLOWED"
+        role = state.get("user_role", "developer")
+        requested_tool = state.get("tool", "create_github_pr")
+        tool_class = get_tool_class(requested_tool)
+        policy_res: PolicyDecision = check_policy(
+            role=role,
+            tool_class=tool_class,
+            confidence=top_score,
+            has_citation=has_valid_citations,
+            tool=requested_tool,
+        )
+        state["policy_decision"] = policy_res.decision.value
+        state["policy_reason"] = policy_res.reason
+        if policy_res.decision.value == "ALLOW":
+            state["status"] = "ALLOWED"
+        elif policy_res.decision.value == "CONFIRM":
+            state["status"] = "AWAITING_APPROVAL"
+        else:
+            state["status"] = "BLOCKED"
 
     state["events"].append({
         "agent": "Security Agent",

@@ -607,7 +607,7 @@ class GitHubClient:
         incident_id: int | str = 1,
     ) -> Dict[str, Any]:
         """Open a Pull Request synchronously. In mock mode, saves to data/mock_github."""
-        if self.is_mock or owner_repo.startswith("acme/"):
+        if self.is_mock:
             pr_number = 40 + (int(incident_id) if str(incident_id).isdigit() else 1)
             pr_data = {
                 "number": pr_number,
@@ -1075,19 +1075,102 @@ class GitHubClient:
                 "error": err_msg,
             }
 
-    def get_pull_request_status_sync(self, owner_repo: str, pr_number: int) -> Dict[str, Any]:
+    @staticmethod
+    def _format_pr_status_response(owner_repo: str, pr_number: int, resp: httpx.Response) -> Dict[str, Any]:
+        if resp.status_code == 200:
+            data = resp.json()
+            merged = bool(data.get("merged", False))
+            raw_state = data.get("state", "open")
+            effective_state = "merged" if merged else raw_state
+            return {
+                "number": data.get("number", pr_number),
+                "title": data.get("title", ""),
+                "html_url": data.get("html_url", ""),
+                "state": effective_state,
+                "merged": merged,
+                "mergeable": data.get("mergeable"),
+                "mergeable_state": data.get("mergeable_state"),
+                "head_sha": (data.get("head") or {}).get("sha"),
+                "checks_passed": None,
+                "status": effective_state,
+                "mock": False,
+            }
+        if resp.status_code == 404:
+            return {
+                "number": pr_number,
+                "state": "not_found",
+                "merged": False,
+                "mergeable": False,
+                "checks_passed": None,
+                "status": "not_found",
+                "status_code": 404,
+                "error": f"Pull request #{pr_number} not found in {owner_repo}",
+                "mock": False,
+            }
         return {
             "number": pr_number,
-            "state": "open",
-            "checks_passed": True,
-            "mergeable": True,
-            "status": "success",
+            "state": "error",
+            "merged": False,
+            "mergeable": False,
+            "checks_passed": None,
+            "status": "error",
+            "status_code": resp.status_code,
+            "error": f"GitHub PR status lookup failed on {owner_repo} PR #{pr_number} (HTTP {resp.status_code})",
+            "mock": False,
         }
 
+    def get_pull_request_status_sync(self, owner_repo: str, pr_number: int) -> Dict[str, Any]:
+        """Get Pull Request state from GitHub REST API synchronously (mock only when self.is_mock)."""
+        if self.is_mock:
+            return {
+                "number": pr_number,
+                "state": "open",
+                "merged": False,
+                "checks_passed": True,
+                "mergeable": True,
+                "status": "success",
+                "mock": True,
+            }
+
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                resp = client.get(
+                    f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}",
+                    headers=self._headers(),
+                )
+            return self._format_pr_status_response(owner_repo, pr_number, resp)
+        except httpx.HTTPError as exc:
+            return {
+                "number": pr_number,
+                "state": "error",
+                "merged": False,
+                "mergeable": False,
+                "checks_passed": None,
+                "status": "error",
+                "error": f"GitHub API request failed for PR #{pr_number}: {type(exc).__name__}",
+                "mock": False,
+            }
+
     async def get_pull_request_status(self, owner_repo: str, pr_number: int) -> Dict[str, Any]:
-        """Get CI check runs and commit status for a Pull Request."""
+        """Get Pull Request state from GitHub REST API asynchronously (mock only when self.is_mock)."""
         if self.is_mock:
             return self.get_pull_request_status_sync(owner_repo, pr_number)
 
-        # For real token: fetch PR head sha and checks
-        return self.get_pull_request_status_sync(owner_repo, pr_number)
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.get(
+                    f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}",
+                    headers=self._headers(),
+                )
+            return self._format_pr_status_response(owner_repo, pr_number, resp)
+        except httpx.HTTPError as exc:
+            return {
+                "number": pr_number,
+                "state": "error",
+                "merged": False,
+                "mergeable": False,
+                "checks_passed": None,
+                "status": "error",
+                "error": f"GitHub API request failed for PR #{pr_number}: {type(exc).__name__}",
+                "mock": False,
+            }

@@ -1,6 +1,7 @@
 """
 EKA Embedding Providers
-  - hashing: SHA-256 → 128-dim float vector (zero deps beyond stdlib)
+  - hashing: SHA-256 → 128-dim zero-centered float vector (zero deps beyond stdlib)
+  - ollama: nomic-embed-text via local Ollama /api/embed (or /api/embeddings fallback)
   - fastembed: BAAI/bge-small-en-v1.5 via fastembed (ONNX, Python 3.14 safe)
 
 cosine_similarity(a, b) → float is exported from here.
@@ -8,11 +9,23 @@ cosine_similarity(a, b) → float is exported from here.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from abc import ABC, abstractmethod
-from typing import List
+from typing import List, Optional
+
+import httpx
 
 from .config import settings
+
+log = logging.getLogger(__name__)
+
+
+def _l2_normalize(vec: List[float]) -> List[float]:
+    magnitude = math.sqrt(sum(v * v for v in vec))
+    if magnitude == 0.0:
+        return [0.0] * len(vec)
+    return [v / magnitude for v in vec]
 
 
 # ─────────────────────────── cosine similarity ───────────────────────────────
@@ -72,16 +85,13 @@ class HashingEmbedder(EmbeddingProvider):
             salted = f"{idx}:{text}".encode("utf-8")
             digest = hashlib.sha256(salted).digest()
             for byte in digest:
-                raw_bytes.append(float(byte))
+                # Center bytes around 0 so unrelated strings average ~0.0 cosine similarity
+                raw_bytes.append(float(byte) - 127.5)
                 if len(raw_bytes) == self._DIM:
                     break
             idx += 1
 
-        # Normalize to unit vector
-        magnitude = math.sqrt(sum(v * v for v in raw_bytes))
-        if magnitude == 0.0:
-            return [0.0] * self._DIM
-        return [v / magnitude for v in raw_bytes]
+        return _l2_normalize(raw_bytes)
 
 
 # ─────────────────────────── fastembed provider ───────────────────────────────
@@ -126,9 +136,89 @@ class FastEmbedEmbedder(EmbeddingProvider):
         return [v.tolist() for v in model.embed(texts)]
 
 
+# ─────────────────────────── ollama provider ──────────────────────────────────
+
+class OllamaEmbedder(EmbeddingProvider):
+    """
+    Local Ollama embedding provider (default: nomic-embed-text, 768-dim).
+    Uses /api/embed (batch-capable) and falls back to /api/embeddings on older Ollama builds.
+    """
+
+    def __init__(
+        self,
+        base_url: Optional[str] = None,
+        model: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> None:
+        self._base_url = (base_url or settings.ollama_base_url).rstrip("/")
+        self._model = model or settings.ollama_embed_model
+        self._timeout = timeout or settings.llm_timeout
+        self._dim = 768
+
+    @property
+    def dim(self) -> int:
+        return self._dim
+
+    @property
+    def model_name(self) -> str:
+        return self._model
+
+    def _post_embed_batch(self, texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        try:
+            with httpx.Client(timeout=self._timeout) as client:
+                resp = client.post(
+                    f"{self._base_url}/api/embed",
+                    json={"model": self._model, "input": texts},
+                )
+                if resp.status_code == 404:
+                    # Compatibility fallback for older Ollama versions
+                    vectors: List[List[float]] = []
+                    for text in texts:
+                        r2 = client.post(
+                            f"{self._base_url}/api/embeddings",
+                            json={"model": self._model, "prompt": text},
+                        )
+                        r2.raise_for_status()
+                        emb = r2.json().get("embedding", [])
+                        if not emb:
+                            raise RuntimeError(f"Ollama /api/embeddings returned empty vector for model '{self._model}'")
+                        vectors.append(_l2_normalize([float(v) for v in emb]))
+                    self._dim = len(vectors[0])
+                    return vectors
+
+                resp.raise_for_status()
+                raw_embeddings = resp.json().get("embeddings", [])
+                if len(raw_embeddings) != len(texts):
+                    raise RuntimeError(
+                        f"Ollama /api/embed returned {len(raw_embeddings)} vectors for {len(texts)} inputs"
+                    )
+                vectors = [_l2_normalize([float(v) for v in emb]) for emb in raw_embeddings]
+                if vectors and vectors[0]:
+                    self._dim = len(vectors[0])
+                return vectors
+        except httpx.HTTPError as exc:
+            raise RuntimeError(
+                f"Ollama embedding request failed ({self._base_url}, model={self._model}): {exc}"
+            ) from exc
+
+    def embed(self, text: str) -> List[float]:
+        return self._post_embed_batch([text])[0]
+
+    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+        return self._post_embed_batch(texts)
+
+
 # ─────────────────────────── factory ─────────────────────────────────────────
 
 _embedder_instance: EmbeddingProvider | None = None
+
+
+def reset_embedder() -> None:
+    """Clear the cached embedder singleton (used when switching EMBEDDINGS in tests/evals)."""
+    global _embedder_instance
+    _embedder_instance = None
 
 
 def get_embedder() -> EmbeddingProvider:
@@ -138,7 +228,9 @@ def get_embedder() -> EmbeddingProvider:
         return _embedder_instance
 
     mode = settings.embeddings
-    if mode == "fastembed":
+    if mode == "ollama":
+        _embedder_instance = OllamaEmbedder()
+    elif mode == "fastembed":
         _embedder_instance = FastEmbedEmbedder()
     else:  # default to hashing
         _embedder_instance = HashingEmbedder()

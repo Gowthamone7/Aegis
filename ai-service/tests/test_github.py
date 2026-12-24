@@ -68,6 +68,11 @@ def test_tenant_repo_validation_blocks_cross_tenant_access():
     assert validate_tenant_repo_access("acme", "stranger/unknown-repo") is False
 
 
+def test_tenant_repo_validation_blocks_substring_spoof():
+    assert validate_tenant_repo_access("acme", "attacker/acme-decoy") is False
+    assert validate_tenant_repo_access("globex", "attacker/globex-phish") is False
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. Webhook Event Parsing Tests
 # ─────────────────────────────────────────────────────────────────────────────
@@ -157,7 +162,7 @@ def test_github_client_workflow_runs_and_logs():
 
 
 def test_github_client_pr_creation_and_status():
-    gh = get_github_client()
+    gh = GitHubClient(token="")
     pr = gh.create_pull_request_sync(
         owner_repo="acme/web-app",
         title="[EKA Fix] Out of Memory Fix",
@@ -532,3 +537,134 @@ def test_duplicate_pr_prevention():
         assert res["duplicate"] is True
         # Verify no duplicate POST was sent
         mock_instance.post.assert_not_called()
+
+
+def test_acme_repo_does_not_force_mock_mode_when_token_present():
+    client = GitHubClient(token="mock-pat-token")
+    assert client.is_mock is False
+    with patch("httpx.Client") as mock_client_cls:
+        mock_instance = MagicMock()
+        mock_client_cls.return_value.__enter__.return_value = mock_instance
+        mock_instance.post.return_value = httpx.Response(
+            201,
+            json={
+                "number": 77,
+                "title": "[EKA Fix] Real Acme Repo",
+                "html_url": "https://github.com/acme/real-repo/pull/77",
+                "state": "open",
+            },
+        )
+        res = client.create_pull_request_sync(
+            owner_repo="acme/real-repo",
+            title="[EKA Fix] Real Acme Repo",
+            body="Body text",
+            head="eka/incident-77",
+            base="main",
+            tenant="acme",
+            incident_id=77,
+        )
+        assert res["mock"] is False
+        assert res["number"] == 77
+        assert res["html_url"] == "https://github.com/acme/real-repo/pull/77"
+        mock_instance.post.assert_called_once()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7. Real-Mode get_pull_request_status Tests (Mocked HTTP)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_get_pull_request_status_real_open():
+    client = GitHubClient(token="mock-pat-token")
+    with patch("httpx.Client") as mock_client_cls:
+        mock_instance = MagicMock()
+        mock_client_cls.return_value.__enter__.return_value = mock_instance
+        mock_instance.get.return_value = httpx.Response(
+            200,
+            json={
+                "number": 22,
+                "title": "[EKA Fix] OutOfMemory Heap Error",
+                "html_url": "https://github.com/Gowthamone7/EKA-DevGuard/pull/22",
+                "state": "open",
+                "merged": False,
+                "mergeable": True,
+                "mergeable_state": "clean",
+                "head": {"sha": "abc123def"},
+            },
+        )
+        res = client.get_pull_request_status_sync("Gowthamone7/EKA-DevGuard", 22)
+        assert res["mock"] is False
+        assert res["state"] == "open"
+        assert res["merged"] is False
+        assert res["mergeable"] is True
+        assert res["head_sha"] == "abc123def"
+        mock_instance.get.assert_called_once()
+
+
+def test_get_pull_request_status_real_merged():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    client = GitHubClient(token="mock-pat-token")
+    mock_instance = MagicMock()
+    mock_instance.get = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "number": 10,
+                "title": "[EKA Fix] Merged Fix",
+                "html_url": "https://github.com/Gowthamone7/EKA-DevGuard/pull/10",
+                "state": "closed",
+                "merged": True,
+                "mergeable": None,
+                "head": {"sha": "def456"},
+            },
+        )
+    )
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=mock_instance)
+    cm.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=cm):
+        res = asyncio.run(client.get_pull_request_status("Gowthamone7/EKA-DevGuard", 10))
+    assert res["mock"] is False
+    assert res["state"] == "merged"
+    assert res["status"] == "merged"
+    assert res["merged"] is True
+
+
+def test_get_pull_request_status_real_closed_unmerged():
+    client = GitHubClient(token="mock-pat-token")
+    with patch("httpx.Client") as mock_client_cls:
+        mock_instance = MagicMock()
+        mock_client_cls.return_value.__enter__.return_value = mock_instance
+        mock_instance.get.return_value = httpx.Response(
+            200,
+            json={
+                "number": 11,
+                "title": "[EKA Fix] Closed PR",
+                "html_url": "https://github.com/Gowthamone7/EKA-DevGuard/pull/11",
+                "state": "closed",
+                "merged": False,
+                "mergeable": False,
+                "head": {"sha": "789ghi"},
+            },
+        )
+        res = client.get_pull_request_status_sync("Gowthamone7/EKA-DevGuard", 11)
+        assert res["mock"] is False
+        assert res["state"] == "closed"
+        assert res["merged"] is False
+        assert res["mergeable"] is False
+
+
+def test_get_pull_request_status_real_404():
+    client = GitHubClient(token="mock-pat-token")
+    with patch("httpx.Client") as mock_client_cls:
+        mock_instance = MagicMock()
+        mock_client_cls.return_value.__enter__.return_value = mock_instance
+        mock_instance.get.return_value = httpx.Response(404, json={"message": "Not Found"})
+        res = client.get_pull_request_status_sync("Gowthamone7/EKA-DevGuard", 9999)
+        assert res["mock"] is False
+        assert res["state"] == "not_found"
+        assert res["status_code"] == 404
+        assert res["merged"] is False
+        assert "not found" in res["error"].lower()

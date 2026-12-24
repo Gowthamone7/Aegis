@@ -43,7 +43,7 @@ def main() -> None:
         from eka.db import init_db, seed_demo_users
         from sqlalchemy.orm import Session
 
-        engine = create_engine(settings.DATABASE_URL, echo=False)
+        engine = create_engine(settings.database_url, echo=False)
         init_db(engine)
         with Session(engine) as session:
             seed_demo_users(session)

@@ -77,11 +77,6 @@ def validate_tenant_repo_access(tenant: str, repo_full_name: str) -> bool:
     if repo_lower.startswith(f"{tenant_lower}/") or repo_lower.startswith(f"mock-{tenant_lower}/"):
         return True
 
-    # 3. Allow repository name containing tenant identifier
-    parts = repo_lower.split("/")
-    if len(parts) == 2 and (tenant_lower in parts[0] or tenant_lower in parts[1]):
-        return True
-
     log.warning("Blocked cross-tenant repository access attempt: tenant=%r, repo=%r", tenant, repo_full_name)
     return False
 

@@ -48,6 +48,19 @@ class User(Base):
     pw_hash = Column(String(256), nullable=False)
     tenant = Column(String(80), nullable=False, index=True)
     role = Column(String(32), nullable=False, default="developer")
+    display_name = Column(String(120), nullable=True)
+    email = Column(String(255), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
 
     def __repr__(self) -> str:
         return f"<User {self.username!r} tenant={self.tenant!r} role={self.role!r}>"
@@ -249,14 +262,15 @@ def _migrate_approvals_schema(eng) -> None:
 
 
 def init_db(engine=None) -> None:
-    """Create all tables and seed demo users."""
+    """Create all tables (SQLite only) and optionally seed demo users."""
     eng = engine or get_engine()
     if str(eng.url).startswith("sqlite"):
         Base.metadata.create_all(bind=eng)
         _migrate_approvals_schema(eng)
     log.info("Database tables created/verified.")
-    with SessionLocal() as db:
-        seed_demo_users(db)
+    if settings.seed_demo_users:
+        with SessionLocal() as db:
+            seed_demo_users(db)
 
 
 def seed_demo_users(session: Session) -> None:

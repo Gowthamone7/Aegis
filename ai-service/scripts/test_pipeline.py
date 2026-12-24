@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from eka.graph import run_pipeline
 from eka.scenarios import get_scenario
-from eka.db import init_db
+from eka.db import init_db, SessionLocal, Incident
 
 
 def main():
@@ -17,12 +17,19 @@ def main():
     scenario = get_scenario("oom")
     assert scenario is not None, "OOM scenario missing"
     
-    print(f"[TEST] Running pipeline for scenario: {scenario.name}")
+    with SessionLocal() as db:
+        inc = Incident(tenant="acme", source="smoke_test", title=scenario.name, status="open")
+        db.add(inc)
+        db.commit()
+        db.refresh(inc)
+        incident_id = inc.id
+
+    print(f"[TEST] Running pipeline for scenario: {scenario.name} (incident_id={incident_id})")
     t0 = time.time()
     state = run_pipeline(
         tenant="acme",
         raw_log=scenario.raw_log,
-        incident_id=101,
+        incident_id=incident_id,
         title=scenario.name,
     )
     elapsed = time.time() - t0

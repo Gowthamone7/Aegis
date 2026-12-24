@@ -127,12 +127,18 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> UserContext:
 
     username: str = payload.get("sub", "")
     tenant: str = payload.get("tenant", "")
-    role: str = payload.get("role", VIEWER)
 
     if not username or not tenant:
         raise credentials_exception
 
-    return UserContext(username=username, tenant=tenant, role=role)
+    # Re-verify user exists and load authoritative role/tenant from DB
+    from .db import SessionLocal, User
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == username).first()
+        if user is None:
+            raise credentials_exception
+        return UserContext(username=user.username, tenant=user.tenant, role=user.role)
 
 
 def require_role(*roles: str):

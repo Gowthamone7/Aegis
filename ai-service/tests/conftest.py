@@ -89,13 +89,23 @@ def _bootstrap_test_db() -> None:
     # Override env vars so Pydantic Settings and any subprocesses stay isolated & offline
     os.environ["DATABASE_URL"] = test_url_str
     os.environ["LLM_PROVIDER"] = "offline"
+    os.environ["EMBEDDINGS"] = "hashing"
+    os.environ["SEED_DEMO_USERS"] = "true"
+    os.environ["JWT_SECRET"] = "test-only-jwt-secret-key-at-least-32-bytes-long!"
 
     from eka.config import settings
     from eka.db import get_engine, reset_engine
+    from eka.embeddings import reset_embedder
     from eka.providers import _provider_cache
+    from eka.store import reset_store
 
     settings.llm_provider = "offline"
+    settings.embeddings = "hashing"
+    settings.seed_demo_users = True
+    settings.jwt_secret = "test-only-jwt-secret-key-at-least-32-bytes-long!"
     _provider_cache.clear()
+    reset_embedder()
+    reset_store()
 
     # Re-bind module-level _engine and _SessionLocal (disposing any prior pool)
     reset_engine(test_url_str)

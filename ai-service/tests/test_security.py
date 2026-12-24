@@ -47,3 +47,62 @@ def test_secret_redaction_in_output():
     assert "sk-1234567890" not in sanitized
     assert "[REDACTED:" in sanitized
 
+
+def test_pipeline_redacts_secrets_from_llm_output():
+    from unittest.mock import MagicMock, patch
+    from eka.agents import reasoning_agent
+    from eka.providers.base import LLMResponse
+
+    fake_bearer = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+    fake_sk = "sk-1234567890abcdef1234567890"
+    stub_llm = MagicMock()
+    stub_llm.provider_name = "ollama"
+    stub_llm.diagnose_sync.return_value = LLMResponse(
+        diagnosis=f"Auth failed using Bearer {fake_bearer}",
+        pattern_id="env_missing",
+        confidence=0.90,
+        fix_description=f"Rotate key {fake_sk} in vault",
+        citations=["acme-env-001"],
+        provider="ollama",
+        model="qwen2.5:3b",
+        fallback_used=False,
+    )
+    state = {
+        "tenant": "acme",
+        "sanitized_log": "Missing env var",
+        "retrieved_chunks": [{"id": "acme-env-001", "text": "env", "metadata": {"pdf_name": "runbook.pdf", "page": 1}, "score": 0.9}],
+        "code_context": {},
+        "top_score": 0.9,
+        "events": [],
+    }
+    with patch("eka.agents.get_llm", return_value=stub_llm):
+        out = reasoning_agent(state)
+
+    assert fake_bearer not in out["llm_response"]["diagnosis"]
+    assert fake_sk not in out["llm_response"]["fix_description"]
+    assert "[REDACTED:" in out["llm_response"]["diagnosis"]
+    assert "[REDACTED:" in out["llm_response"]["fix_description"]
+
+
+def test_security_agent_blocks_destructive_tool_via_policy():
+    from eka.agents import security_agent
+
+    state = {
+        "tenant": "acme",
+        "user_role": "developer",
+        "tool": "restart_service",
+        "top_score": 0.95,
+        "injection_detected": False,
+        "escalate_flag": False,
+        "llm_response": {
+            "diagnosis": "ok",
+            "fix_description": "restart service",
+            "citations": ["acme-engineering-runbook-v3.pdf (Page 12)"],
+        },
+        "events": [],
+    }
+    out = security_agent(state)
+    assert out["policy_decision"] == "BLOCK"
+    assert out["status"] == "BLOCKED"
+    assert "destructive" in out["policy_reason"].lower()
+
