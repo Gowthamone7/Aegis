@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Cpu, ArrowRight, Lock, User, Building2, Mail, UserPlus } from 'lucide-react';
-import { login, signup } from '../api.js';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Cpu, ArrowRight, Lock, User, Building2, Mail, UserPlus, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { login, signup, previewInvite } from '../api.js';
 
 export default function LoginPage() {
-  const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
+  const [searchParams] = useSearchParams();
+  const inviteToken = (searchParams.get('invite') || '').trim();
+
+  const [mode, setMode] = useState(inviteToken ? 'signup' : 'signin'); // 'signin' | 'signup'
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [tenant, setTenant] = useState('');
@@ -12,20 +15,56 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const [inviteInfo, setInviteInfo] = useState(null);
+  const [inviteError, setInviteError] = useState('');
+  const [inviteLoading, setInviteLoading] = useState(false);
+
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!inviteToken) return;
+    let active = true;
+    setMode('signup');
+    setInviteLoading(true);
+    setInviteError('');
+    previewInvite(inviteToken)
+      .then((info) => {
+        if (!active) return;
+        setInviteInfo(info);
+        setTenant(info.tenant || '');
+        if (info.email) setEmail(info.email);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setInviteInfo(null);
+        setInviteError(err.message || 'Invite link is invalid or expired.');
+      })
+      .finally(() => {
+        if (active) setInviteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inviteToken]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    if (mode === 'signup' && inviteToken && !inviteInfo) {
+      setError(inviteError || 'This invite link is no longer valid.');
+      return;
+    }
     setLoading(true);
     try {
       if (mode === 'signup') {
         await signup({
           username,
           password,
-          tenant,
+          tenant: inviteInfo ? inviteInfo.tenant : tenant,
           display_name: displayName,
           email,
+          invite_token: inviteToken && inviteInfo ? inviteToken : undefined,
         });
       } else {
         await login(username, password);
@@ -42,6 +81,8 @@ export default function LoginPage() {
     setMode(nextMode);
     setError('');
   };
+
+  const inviteBlocked = mode === 'signup' && Boolean(inviteToken) && (inviteLoading || Boolean(inviteError));
 
   return (
     <div className="min-h-screen bg-brand-bg flex items-center justify-center p-4 selection:bg-brand-accent selection:text-white">
@@ -91,6 +132,28 @@ export default function LoginPage() {
             </button>
           </div>
 
+          {/* Invite Banner */}
+          {mode === 'signup' && inviteToken && inviteLoading && (
+            <div className="p-3 rounded-lg bg-brand-elevated border border-brand-border text-xs text-brand-textMuted font-mono">
+              Validating invite link…
+            </div>
+          )}
+          {mode === 'signup' && inviteInfo && (
+            <div className="p-3 rounded-lg bg-brand-success/10 border border-brand-success/30 text-xs text-brand-success flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>
+                You&apos;ve been invited to join <strong className="font-mono">{inviteInfo.tenant}</strong> as{' '}
+                <strong className="font-mono">{inviteInfo.role}</strong>.
+              </span>
+            </div>
+          )}
+          {mode === 'signup' && inviteError && (
+            <div className="p-3 rounded-lg bg-brand-danger/15 border border-brand-danger/30 text-xs text-brand-danger flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>{inviteError}</span>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-brand-textSecondary block">
@@ -124,7 +187,9 @@ export default function LoginPage() {
                       onChange={(e) => setTenant(e.target.value)}
                       placeholder="acme"
                       required
-                      className="w-full bg-brand-elevated border border-brand-border rounded-lg pl-9 pr-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent font-mono"
+                      readOnly={Boolean(inviteInfo)}
+                      disabled={Boolean(inviteInfo)}
+                      className="w-full bg-brand-elevated border border-brand-border rounded-lg pl-9 pr-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent font-mono disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -179,9 +244,9 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {mode === 'signup' && (
+            {mode === 'signup' && !inviteInfo && !inviteError && (
               <p className="text-[11px] text-brand-textMuted">
-                New accounts are created with the <span className="font-mono text-brand-secondary">developer</span> role. Manager privileges must be granted by a tenant manager or admin.
+                New accounts are created with the <span className="font-mono text-brand-secondary">developer</span> role. Manager privileges must be granted via invite link or by a tenant manager/admin.
               </p>
             )}
 
@@ -193,7 +258,7 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || inviteBlocked}
               className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold bg-brand-accent hover:bg-brand-accentHover text-white transition shadow-glow disabled:opacity-50"
             >
               {loading ? (

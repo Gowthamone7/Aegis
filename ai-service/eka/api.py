@@ -17,7 +17,8 @@ import hashlib
 import json
 import logging
 import os
-from datetime import datetime, timezone
+import secrets
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -45,6 +46,7 @@ from .auth import (
 from .db import (
     SessionLocal,
     User,
+    UserInvite,
     Incident,
     Approval,
     AuditLog,
@@ -105,9 +107,49 @@ class DecisionRequest(BaseModel):
 class SignupRequest(BaseModel):
     username: str
     password: str
-    tenant: str
+    tenant: Optional[str] = None
     display_name: Optional[str] = None
     email: Optional[str] = None
+    invite_token: Optional[str] = None
+
+
+class CreateInviteRequest(BaseModel):
+    email: Optional[str] = None
+    role: str = DEVELOPER
+    expires_hours: int = 48
+    tenant: Optional[str] = None
+
+
+def _hash_invite_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _invite_status(inv: UserInvite, now: Optional[datetime] = None) -> str:
+    ref = now or datetime.now(timezone.utc)
+    if inv.used_at is not None:
+        return "used"
+    if _as_utc(inv.expires_at) <= ref:
+        return "expired"
+    return "pending"
+
+
+def _serialize_invite(inv: UserInvite, now: Optional[datetime] = None) -> Dict[str, Any]:
+    return {
+        "id": inv.id,
+        "tenant": inv.tenant,
+        "role": inv.role,
+        "email": inv.email,
+        "status": _invite_status(inv, now),
+        "created_by_id": inv.created_by_id,
+        "used_by_id": inv.used_by_id,
+        "expires_at": inv.expires_at.isoformat() if inv.expires_at else None,
+        "used_at": inv.used_at.isoformat() if inv.used_at else None,
+        "created_at": inv.created_at.isoformat() if inv.created_at else None,
+    }
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -189,39 +231,85 @@ def login(req: LoginRequest):
 
 @app.post("/api/auth/signup", status_code=status.HTTP_201_CREATED)
 def signup(req: SignupRequest):
-    """Self-service registration — always assigns lowest-privilege 'developer' role."""
+    """
+    Self-service registration.
+    - With valid invite_token: atomically consumes the invite and assigns its exact tenant/role.
+    - Without invite_token: always assigns lowest-privilege 'developer' role.
+    """
     username = req.username.strip()
-    tenant = req.tenant.strip().lower()
     if len(username) < 3 or len(username) > 120:
         raise HTTPException(status_code=400, detail="Username must be between 3 and 120 characters")
-    if not tenant or len(tenant) > 80:
-        raise HTTPException(status_code=400, detail="Tenant must be between 1 and 80 characters")
     if len(req.password) < 10:
         raise HTTPException(status_code=400, detail="Password must be at least 10 characters")
+
+    invite_token = req.invite_token.strip() if req.invite_token else ""
+    now = datetime.now(timezone.utc)
 
     with SessionLocal() as db:
         existing = db.query(User).filter(User.username == username).first()
         if existing is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
 
+        invite: Optional[UserInvite] = None
+        if invite_token:
+            token_hash = _hash_invite_token(invite_token)
+            invite = (
+                db.query(UserInvite)
+                .filter(UserInvite.token_hash == token_hash)
+                .with_for_update()
+                .first()
+            )
+            if invite is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invite link is invalid")
+            if invite.used_at is not None:
+                raise HTTPException(status_code=status.HTTP_410_GONE, detail="Invite link has already been used")
+            if _as_utc(invite.expires_at) <= now:
+                raise HTTPException(status_code=status.HTTP_410_GONE, detail="Invite link has expired")
+
+            tenant = invite.tenant
+            role = invite.role
+            email_val = (
+                (req.email.strip() or None)
+                if req.email is not None and req.email.strip()
+                else invite.email
+            )
+        else:
+            tenant = (req.tenant or "").strip().lower()
+            if not tenant or len(tenant) > 80:
+                raise HTTPException(status_code=400, detail="Tenant must be between 1 and 80 characters")
+            role = DEVELOPER
+            email_val = (req.email.strip() or None) if req.email is not None else None
+
         user = User(
             username=username,
             pw_hash=hash_password(req.password),
             tenant=tenant,
-            role=DEVELOPER,
+            role=role,
             display_name=(req.display_name.strip() or None) if req.display_name is not None else None,
-            email=(req.email.strip() or None) if req.email is not None else None,
+            email=email_val,
         )
         db.add(user)
+        db.flush()
+
+        if invite is not None:
+            invite.used_at = now
+            invite.used_by_id = user.id
+
         db.commit()
         db.refresh(user)
         user_data = _serialize_user(user)
+        action_name = "USER_SIGNUP_INVITE" if invite is not None else "USER_SIGNUP"
+        detail_msg = (
+            f"User '{username}' registered via invite #{invite.id} with role '{role}' (tenant={tenant})"
+            if invite is not None
+            else f"User '{username}' registered with role '{DEVELOPER}'"
+        )
         append_audit(
             db,
             tenant=tenant,
             actor=username,
-            action="USER_SIGNUP",
-            detail=f"User '{username}' registered with role '{DEVELOPER}'",
+            action=action_name,
+            detail=detail_msg,
         )
 
     token = create_token(user_data["username"], user_data["tenant"], user_data["role"])
@@ -230,6 +318,140 @@ def signup(req: SignupRequest):
         "token_type": "bearer",
         "user": user_data,
     }
+
+
+@app.post("/api/invites", status_code=status.HTTP_201_CREATED)
+def create_invite(
+    req: CreateInviteRequest,
+    request: Request,
+    current_user: UserContext = Depends(require_role(MANAGER, ADMIN)),
+):
+    """Create a one-time invite link; stores only SHA-256 token_hash and returns raw token once."""
+    role = req.role.strip().lower()
+    if role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role '{req.role}'. Must be one of {sorted(VALID_ROLES)}")
+    if req.expires_hours < 1 or req.expires_hours > 720:
+        raise HTTPException(status_code=400, detail="expires_hours must be between 1 and 720")
+
+    requested_tenant = (req.tenant or "").strip().lower()
+    if current_user.role == MANAGER:
+        if role == ADMIN:
+            raise HTTPException(status_code=403, detail="Managers cannot create admin invites")
+        if requested_tenant and requested_tenant != current_user.tenant:
+            raise HTTPException(status_code=403, detail="Managers cannot create invites for another tenant")
+        tenant = current_user.tenant
+    else:
+        tenant = requested_tenant or current_user.tenant
+        if not tenant or len(tenant) > 80:
+            raise HTTPException(status_code=400, detail="Tenant must be between 1 and 80 characters")
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_invite_token(raw_token)
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=req.expires_hours)
+    email_val = (req.email.strip() or None) if req.email is not None else None
+
+    with SessionLocal() as db:
+        creator = db.query(User).filter(User.username == current_user.username).first()
+        invite = UserInvite(
+            token_hash=token_hash,
+            tenant=tenant,
+            role=role,
+            email=email_val,
+            created_by_id=creator.id if creator else None,
+            expires_at=expires_at,
+        )
+        db.add(invite)
+        db.commit()
+        db.refresh(invite)
+        invite_id = invite.id
+        expires_iso = invite.expires_at.isoformat()
+        append_audit(
+            db,
+            tenant=tenant,
+            actor=current_user.username,
+            action="INVITE_CREATED",
+            detail=f"Invite #{invite_id} created for role '{role}' (tenant={tenant}, email={email_val or 'any'}, expires={expires_iso})",
+        )
+
+    base_url = str(request.base_url).rstrip("/")
+    invite_url = f"{base_url}/login?invite={raw_token}"
+    return {
+        "id": invite_id,
+        "invite_url": invite_url,
+        "token": raw_token,
+        "tenant": tenant,
+        "role": role,
+        "email": email_val,
+        "expires_at": expires_iso,
+    }
+
+
+@app.get("/api/invites")
+def list_invites(current_user: UserContext = Depends(require_role(MANAGER, ADMIN))):
+    """List invites (never exposing token_hash); manager scoped to own tenant."""
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        q = db.query(UserInvite)
+        if current_user.role != ADMIN:
+            q = q.filter(UserInvite.tenant == current_user.tenant)
+        rows = q.order_by(UserInvite.id.desc()).all()
+        return [_serialize_invite(inv, now) for inv in rows]
+
+
+@app.delete("/api/invites/{invite_id}")
+def revoke_invite(
+    invite_id: int,
+    current_user: UserContext = Depends(require_role(MANAGER, ADMIN)),
+):
+    """Revoke an unused invite within tenant boundary."""
+    with SessionLocal() as db:
+        invite = db.query(UserInvite).filter(UserInvite.id == invite_id).first()
+        if invite is None:
+            raise HTTPException(status_code=404, detail="Invite not found")
+        if current_user.role != ADMIN and invite.tenant != current_user.tenant:
+            raise HTTPException(status_code=403, detail="Cannot revoke invites outside your tenant")
+        if invite.used_at is not None:
+            raise HTTPException(status_code=409, detail="Invite has already been used")
+
+        tenant = invite.tenant
+        role = invite.role
+        db.delete(invite)
+        db.commit()
+        append_audit(
+            db,
+            tenant=tenant,
+            actor=current_user.username,
+            action="INVITE_REVOKED",
+            detail=f"Invite #{invite_id} revoked (tenant={tenant}, role={role})",
+        )
+        return {"status": "revoked", "id": invite_id}
+
+
+@app.get("/api/invites/preview/{token}")
+def preview_invite(token: str):
+    """Public read-only preview of an invite link (never exposes token_hash)."""
+    cleaned = token.strip()
+    if not cleaned:
+        raise HTTPException(status_code=404, detail="Invite link is invalid")
+
+    token_hash = _hash_invite_token(cleaned)
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        invite = db.query(UserInvite).filter(UserInvite.token_hash == token_hash).first()
+        if invite is None:
+            raise HTTPException(status_code=404, detail="Invite link is invalid")
+        if invite.used_at is not None:
+            raise HTTPException(status_code=410, detail="Invite link has already been used")
+        if _as_utc(invite.expires_at) <= now:
+            raise HTTPException(status_code=410, detail="Invite link has expired")
+
+        return {
+            "valid": True,
+            "tenant": invite.tenant,
+            "role": invite.role,
+            "email": invite.email,
+            "expires_at": invite.expires_at.isoformat(),
+        }
 
 
 @app.get("/api/users")

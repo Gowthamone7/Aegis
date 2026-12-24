@@ -70,16 +70,17 @@ export async function login(username, password) {
   return data;
 }
 
-export async function signup({ username, password, tenant, display_name, email }) {
+export async function signup({ username, password, tenant, display_name, email, invite_token }) {
   const res = await fetch(`${BASE}/auth/signup`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       username,
       password,
-      tenant,
+      tenant: tenant || undefined,
       display_name: display_name || undefined,
       email: email || undefined,
+      invite_token: invite_token || undefined,
     }),
   });
 
@@ -117,6 +118,7 @@ export function isAuthenticated() {
 export const get = (path) => request('GET', path);
 export const post = (path, body) => request('POST', path, body);
 export const patch = (path, body) => request('PATCH', path, body);
+export const del = (path) => request('DELETE', path);
 
 // Users & Profile
 export const listUsers = () => get('/users');
@@ -125,6 +127,19 @@ export const updateMe = ({ display_name, email }) => patch('/users/me', { displa
 export const changePassword = ({ current_password, new_password }) =>
   post('/users/me/password', { current_password, new_password });
 export const updateUserRole = (userId, role) => patch(`/users/${userId}/role`, { role });
+
+// One-Time Invites
+export const createInvite = (payload) => post('/invites', payload);
+export const listInvites = () => get('/invites');
+export const revokeInvite = (id) => del(`/invites/${id}`);
+export async function previewInvite(token) {
+  const res = await fetch(`${BASE}/invites/preview/${encodeURIComponent(token)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Invite link is invalid or expired' }));
+    throw new Error(typeof err.detail === 'string' ? err.detail : 'Invite link is invalid or expired');
+  }
+  return res.json();
+}
 
 // Incidents
 export const getIncidents = () => get('/incidents');

@@ -66,6 +66,36 @@ class User(Base):
         return f"<User {self.username!r} tenant={self.tenant!r} role={self.role!r}>"
 
 
+class UserInvite(Base):
+    __tablename__ = "user_invites"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    tenant = Column(String(80), nullable=False, index=True)
+    role = Column(String(32), nullable=False)
+    email = Column(String(255), nullable=True)
+    created_by_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_user_invites_created_by_id"),
+        nullable=True,
+    )
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    used_by_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_user_invites_used_by_id"),
+        nullable=True,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def __repr__(self) -> str:
+        return f"<UserInvite id={self.id} tenant={self.tenant!r} role={self.role!r}>"
+
+
 class Incident(Base):
     __tablename__ = "incidents"
 
