@@ -20,13 +20,12 @@ import {
   X,
   Lock,
 } from 'lucide-react';
-import { getCurrentUser, logout, login } from '../api.js';
+import { getCurrentUser, logout } from '../api.js';
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) {
   const user = getCurrentUser();
   const navigate = useNavigate();
   const location = useLocation();
-  const [tenantSwitching, setTenantSwitching] = useState(false);
 
   const navGroups = [
     {
@@ -68,20 +67,6 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
       ],
     },
   ];
-
-  const handleTenantSwitch = async (newTenant) => {
-    if (newTenant === user?.tenant) return;
-    setTenantSwitching(true);
-    try {
-      const username = newTenant === 'globex' ? 'mgr@globex' : 'mgr@acme';
-      await login(username, 'demo123');
-      window.location.reload();
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setTenantSwitching(false);
-    }
-  };
 
   const closeMobile = () => {
     if (setMobileOpen) setMobileOpen(false);
@@ -126,7 +111,7 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
               {(!collapsed || mobileOpen) && (
                 <div className="flex flex-col">
                   <span className="font-bold text-sm tracking-tight text-brand-textPrimary flex items-center gap-1.5">
-                    EKA <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-brand-elevated text-brand-secondary border border-brand-border">v1.0</span>
+                    AEGIS <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-brand-elevated text-brand-secondary border border-brand-border">v1.0</span>
                   </span>
                   <span className="text-[11px] text-brand-textMuted font-mono">DevGuard + CodeGuard</span>
                 </div>
@@ -151,28 +136,30 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
             </button>
           </div>
 
-          {/* Tenant / Organization Selector */}
+          {/* Active Tenant Organization */}
           {(!collapsed || mobileOpen) && (
             <div className="p-3 border-b border-brand-border/60">
-              <div className="bg-brand-card border border-brand-border rounded-lg p-2 flex items-center justify-between">
+              <div className="bg-brand-card border border-brand-border rounded-lg p-2 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 overflow-hidden">
                   <Building2 className="w-4 h-4 text-brand-accent flex-shrink-0" />
                   <div className="flex flex-col min-w-0">
                     <span className="text-[10px] text-brand-textMuted uppercase font-semibold">Tenant Org</span>
                     <span className="text-xs font-semibold text-brand-textPrimary uppercase tracking-wider truncate">
-                      {user?.tenant || 'acme'} Corporation
+                      {user?.tenant || 'acme'}
                     </span>
                   </div>
                 </div>
-                <select
-                  value={user?.tenant || 'acme'}
-                  disabled={tenantSwitching}
-                  onChange={(e) => handleTenantSwitch(e.target.value)}
-                  className="bg-brand-elevated border border-brand-border text-[11px] font-mono text-brand-textSecondary rounded px-1.5 py-1 focus:outline-none focus:border-brand-accent cursor-pointer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    navigate('/login');
+                  }}
+                  className="text-[10px] font-mono text-brand-textMuted hover:text-brand-accent transition px-1.5 py-1 rounded border border-brand-border bg-brand-elevated"
+                  title="Sign out to switch organization"
                 >
-                  <option value="acme">ACME</option>
-                  <option value="globex">GLOBEX</option>
-                </select>
+                  Switch
+                </button>
               </div>
             </div>
           )}

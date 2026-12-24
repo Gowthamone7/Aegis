@@ -1,11 +1,11 @@
 const BASE = '/api';
 
 function getToken() {
-  return localStorage.getItem('eka_token');
+  return localStorage.getItem('aegis_token');
 }
 
 function getUser() {
-  const raw = localStorage.getItem('eka_user');
+  const raw = localStorage.getItem('aegis_user');
   try {
     return raw ? JSON.parse(raw) : null;
   } catch {
@@ -25,8 +25,8 @@ async function request(method, path, body) {
   });
 
   if (res.status === 401) {
-    localStorage.removeItem('eka_token');
-    localStorage.removeItem('eka_user');
+    localStorage.removeItem('aegis_token');
+    localStorage.removeItem('aegis_user');
     window.location.href = '/login';
     throw new Error('Unauthorized');
   }
@@ -61,8 +61,8 @@ export async function login(username, password) {
   }
 
   const data = await res.json();
-  localStorage.setItem('eka_token', data.access_token);
-  localStorage.setItem('eka_user', JSON.stringify({
+  localStorage.setItem('aegis_token', data.access_token);
+  localStorage.setItem('aegis_user', JSON.stringify({
     username: data.username,
     tenant: data.tenant,
     role: data.role,
@@ -70,9 +70,39 @@ export async function login(username, password) {
   return data;
 }
 
+export async function signup({ username, password, tenant, display_name, email }) {
+  const res = await fetch(`${BASE}/auth/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username,
+      password,
+      tenant,
+      display_name: display_name || undefined,
+      email: email || undefined,
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Sign up failed' }));
+    let msg = 'Sign up failed';
+    if (typeof err.detail === 'string') {
+      msg = err.detail;
+    } else if (Array.isArray(err.detail) && err.detail.length > 0) {
+      msg = err.detail[0]?.msg || JSON.stringify(err.detail);
+    }
+    throw new Error(msg);
+  }
+
+  const data = await res.json();
+  localStorage.setItem('aegis_token', data.access_token);
+  localStorage.setItem('aegis_user', JSON.stringify(data.user));
+  return data;
+}
+
 export function logout() {
-  localStorage.removeItem('eka_token');
-  localStorage.removeItem('eka_user');
+  localStorage.removeItem('aegis_token');
+  localStorage.removeItem('aegis_user');
   window.location.href = '/login';
 }
 
@@ -86,6 +116,14 @@ export function isAuthenticated() {
 
 export const get = (path) => request('GET', path);
 export const post = (path, body) => request('POST', path, body);
+export const patch = (path, body) => request('PATCH', path, body);
+
+// Users & Profile
+export const getMe = () => get('/users/me');
+export const updateMe = ({ display_name, email }) => patch('/users/me', { display_name, email });
+export const changePassword = ({ current_password, new_password }) =>
+  post('/users/me/password', { current_password, new_password });
+export const updateUserRole = (userId, role) => patch(`/users/${userId}/role`, { role });
 
 // Incidents
 export const getIncidents = () => get('/incidents');

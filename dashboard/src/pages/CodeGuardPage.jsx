@@ -52,7 +52,7 @@ export default function CodeGuardPage() {
     {
       name: 'acme/payment-service',
       branch: 'main',
-      lastCommit: { sha: '7f9a2d1', msg: 'fix: optimize JVM container heap limits for Kubernetes', author: 'EKA Autonomous Agent', time: '12m ago' },
+      lastCommit: { sha: '7f9a2d1', msg: 'fix: optimize JVM container heap limits for Kubernetes', author: 'AEGIS Autonomous Agent', time: '12m ago' },
       status: 'Protected',
       webhook: 'Active (HMAC SHA-256)',
       openPRs: 1,
@@ -103,7 +103,7 @@ export default function CodeGuardPage() {
     },
     {
       id: 'AST-003',
-      engine: 'EKA Safe AST',
+      engine: 'AEGIS Safe AST',
       rule: 'ast.sandbox.path-traversal-guard',
       severity: 'INFO',
       file: 'deploy/Dockerfile',
@@ -262,7 +262,7 @@ export default function CodeGuardPage() {
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3 mb-4">
               <div>
                 <h2 className="text-sm font-semibold text-brand-textPrimary">Connected GitHub Repositories</h2>
-                <p className="text-[11px] text-brand-textMuted">Tenant-isolated repositories bound to EKA webhook listeners</p>
+                <p className="text-[11px] text-brand-textMuted">Tenant-isolated repositories bound to AEGIS webhook listeners</p>
               </div>
               <span className="text-[10px] font-mono text-brand-success bg-brand-success/15 px-2.5 py-1 rounded border border-brand-success/30 font-semibold">
                 3 Repositories Synchronized
@@ -342,7 +342,7 @@ export default function CodeGuardPage() {
             <div className="px-6 py-4 border-b border-brand-border flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-brand-textPrimary">Static Analysis & Vulnerability Findings</h2>
-                <p className="text-[11px] text-brand-textMuted">Aggregated scan results from Semgrep, Trivy, and EKA AST validator</p>
+                <p className="text-[11px] text-brand-textMuted">Aggregated scan results from Semgrep, Trivy, and AEGIS AST validator</p>
               </div>
               <span className="text-[10px] font-mono text-brand-textSecondary bg-brand-elevated px-2.5 py-1 rounded border border-brand-border">
                 Scan ID: #AST-2026-11

@@ -29,7 +29,7 @@ export default function MetricsPage() {
       <header className="border-b border-brand-border bg-brand-topnav/95 backdrop-blur px-6 py-4 flex items-center justify-between">
         <div className="flex items-center space-x-6">
           <Link to="/" className="text-xl font-bold tracking-tight text-brand-textPrimary">
-            EKA DevGuard + CodeGuard
+            AEGIS DevGuard + CodeGuard
           </Link>
           <nav className="flex space-x-4 text-sm font-medium">
             <Link to="/" className="text-brand-textMuted hover:text-brand-textPrimary">Dashboard</Link>
@@ -56,7 +56,7 @@ export default function MetricsPage() {
         <div className="mb-8">
           <h1 className="text-2xl font-bold tracking-tight">Trustworthy AI Evaluation Metrics</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Empirical evaluation results comparing baseline ungrounded LLM vs EKA multi-agent guardrails.
+            Empirical evaluation results comparing baseline ungrounded LLM vs AEGIS multi-agent guardrails.
           </p>
         </div>
 
@@ -89,14 +89,14 @@ export default function MetricsPage() {
 
         {/* Comparison Research Table */}
         <div className="bg-brand-card border border-brand-border rounded-xl p-6 shadow-card mb-8">
-          <h2 className="text-lg font-bold text-brand-textPrimary mb-4">Empirical Research Comparison: Baseline vs EKA</h2>
+          <h2 className="text-lg font-bold text-brand-textPrimary mb-4">Empirical Research Comparison: Baseline vs AEGIS</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-brand-elevated text-brand-textMuted text-xs uppercase tracking-wider">
                 <tr>
                   <th className="px-4 py-3">Metric Dimension</th>
                   <th className="px-4 py-3 text-brand-danger">Baseline (Unguarded LLM)</th>
-                  <th className="px-4 py-3 text-brand-success">EKA System (Multi-Agent RAG)</th>
+                  <th className="px-4 py-3 text-brand-success">AEGIS System (Multi-Agent RAG)</th>
                   <th className="px-4 py-3 text-brand-textSecondary">Design Target</th>
                 </tr>
               </thead>

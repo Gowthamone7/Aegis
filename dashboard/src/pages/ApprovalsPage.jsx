@@ -17,7 +17,7 @@ import {
   GitBranch,
   RefreshCw,
 } from 'lucide-react';
-import { getApprovals, approve, reject, getCurrentUser, login } from '../api.js';
+import { getApprovals, approve, reject, getCurrentUser, logout } from '../api.js';
 
 export default function ApprovalsPage() {
   const user = getCurrentUser();
@@ -177,17 +177,14 @@ export default function ApprovalsPage() {
               <span>Developer View (Read-Only)</span>
             </span>
             <p className="text-[11px] text-brand-textMuted mt-0.5">
-              You are signed in as developer (<strong className="text-brand-textPrimary font-mono">dev@acme</strong>). Authorizing code changes requires manager authority.
+              You are signed in as developer (<strong className="text-brand-textPrimary font-mono">{user?.username || 'developer'}</strong>). Authorizing code changes requires manager authority.
             </p>
           </div>
           <button
-            onClick={async () => {
-              await login('mgr@acme', 'demo123');
-              window.location.reload();
-            }}
+            onClick={() => logout()}
             className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-brand-accent hover:bg-brand-accentHover text-white transition flex-shrink-0 shadow-glow"
           >
-            Switch to Manager (mgr@acme) →
+            Sign Out to Switch Account →
           </button>
         </div>
       )}

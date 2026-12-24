@@ -23,7 +23,7 @@ import {
   Terminal,
   BookOpen,
 } from 'lucide-react';
-import { getIncidents, getIncident, approve, reject, getCurrentUser, login } from '../api.js';
+import { getIncidents, getIncident, approve, reject, getCurrentUser, logout } from '../api.js';
 
 function StatusPill({ status }) {
   const map = {
@@ -448,7 +448,7 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                 )}
                 <div className="text-xs text-brand-textSecondary leading-relaxed space-y-2">
                   <p>
-                    Under EKA's 3-tier risk policy, incidents falling within the partial-confidence band [0.60, 0.85) require explicit Human-in-the-Loop manager authorization before automated patch execution.
+                    Under AEGIS's 3-tier risk policy, incidents falling within the partial-confidence band [0.60, 0.85) require explicit Human-in-the-Loop manager authorization before automated patch execution.
                   </p>
                   <p className="text-[11px] text-brand-textMuted">
                     • <strong>ALLOW (≥0.85)</strong>: High-confidence cited remediations execute autonomously.<br/>
@@ -495,16 +495,13 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                       <span>Developer Mode (Read Only)</span>
                     </div>
                     <p className="text-xs text-brand-textMuted">
-                      You are signed in as developer (<strong className="text-brand-textPrimary font-mono">dev@acme</strong>). Approval requires Manager privileges.
+                      You are signed in as developer (<strong className="text-brand-textPrimary font-mono">{user?.username || 'developer'}</strong>). Approval requires Manager privileges.
                     </p>
                     <button
-                      onClick={async () => {
-                        await login('mgr@acme', 'demo123');
-                        window.location.reload();
-                      }}
+                      onClick={() => logout()}
                       className="mt-2 text-xs font-semibold text-brand-accent hover:underline flex items-center gap-1"
                     >
-                      <span>Switch to Manager (mgr@acme)</span>
+                      <span>Sign Out to Switch Account</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>

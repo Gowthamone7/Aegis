@@ -16,7 +16,7 @@ import {
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react';
-import { getCurrentUser, login } from '../api.js';
+import { getCurrentUser, logout } from '../api.js';
 
 export default function TopNav({ collapsed, onToggleMobile }) {
   const location = useLocation();
@@ -62,20 +62,10 @@ export default function TopNav({ collapsed, onToggleMobile }) {
     if (path === '/policy') return ['GOVERNANCE', 'Policy Management'];
     if (path === '/organizations') return ['GOVERNANCE', 'Organizations & Isolation'];
     if (path === '/settings') return ['SYSTEM', 'Settings'];
-    return ['EKA', 'Control Center'];
+    return ['AEGIS', 'Control Center'];
   };
 
   const [group, page] = getBreadcrumb();
-
-  const handleRoleToggle = async () => {
-    const target = user?.role === 'manager' ? 'dev@acme' : 'mgr@acme';
-    try {
-      await login(target, 'demo123');
-      window.location.reload();
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   const quickLinks = [
     { label: 'Incidents Workbench', path: '/incidents', icon: AlertTriangle, desc: 'View build failures and root causes' },
@@ -141,16 +131,19 @@ export default function TopNav({ collapsed, onToggleMobile }) {
             <span className="font-mono text-brand-secondary text-[10px]">L0 Offline</span>
           </div>
 
-          {/* Quick Role Switcher for Presentation */}
+          {/* Active Role Badge (Sign out to switch accounts) */}
           <button
-            onClick={handleRoleToggle}
+            onClick={() => {
+              logout();
+              navigate('/login');
+            }}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium border border-brand-accent/40 bg-brand-accent/10 hover:bg-brand-accent/20 text-brand-accent transition shadow-sm"
-            title="Click to toggle between Developer and Manager roles"
+            title="Sign out to switch accounts"
           >
             <UserCheck className="w-3.5 h-3.5" />
             <span className="hidden xs:inline">Role:</span>
             <strong className="font-semibold capitalize">{user?.role || 'developer'}</strong>
-            <span className="text-[10px] text-brand-textMuted underline ml-0.5 hidden sm:inline">switch</span>
+            <span className="text-[10px] text-brand-textMuted underline ml-0.5 hidden sm:inline">sign out</span>
           </button>
 
           {/* Notifications Trigger */}

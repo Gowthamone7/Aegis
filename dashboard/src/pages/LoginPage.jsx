@@ -1,37 +1,50 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Cpu, ShieldCheck, ArrowRight, Lock, User, Building2, Sparkles } from 'lucide-react';
-import { login } from '../api.js';
+import { Cpu, ArrowRight, Lock, User, Building2, Mail, UserPlus } from 'lucide-react';
+import { login, signup } from '../api.js';
 
 export default function LoginPage() {
-  const [username, setUsername] = useState('mgr@acme');
-  const [password, setPassword] = useState('demo123');
+  const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [tenant, setTenant] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
-  const handleLogin = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      await login(username, password);
+      if (mode === 'signup') {
+        await signup({
+          username,
+          password,
+          tenant,
+          display_name: displayName,
+          email,
+        });
+      } else {
+        await login(username, password);
+      }
       navigate('/');
     } catch (err) {
-      setError(err.message || 'Authentication failed');
+      setError(err.message || (mode === 'signup' ? 'Registration failed' : 'Authentication failed'));
     } finally {
       setLoading(false);
     }
   };
 
-  const setDemo = (u, p) => {
-    setUsername(u);
-    setPassword(p);
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setError('');
   };
 
   return (
     <div className="min-h-screen bg-brand-bg flex items-center justify-center p-4 selection:bg-brand-accent selection:text-white">
-      {/* Subtle minimal background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-40">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-brand-elevated/50 rounded-full blur-3xl"></div>
       </div>
@@ -43,19 +56,45 @@ export default function LoginPage() {
             <Cpu className="w-6 h-6 text-white" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-brand-textPrimary">
-            Engineering Knowledge Agent
+            AEGIS
           </h1>
           <p className="text-xs text-brand-textMuted">
             Trustworthy Multi-Agent Operations · DevGuard + CodeGuard
           </p>
         </div>
 
-        {/* Card */}
+        {/* Auth Card */}
         <div className="bg-brand-card border border-brand-border rounded-2xl shadow-card p-6 sm:p-8 space-y-5">
-          <form onSubmit={handleLogin} className="space-y-4">
+          {/* Mode Toggle */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-brand-elevated border border-brand-border">
+            <button
+              type="button"
+              onClick={() => switchMode('signin')}
+              className={`py-1.5 rounded-md text-xs font-semibold transition ${
+                mode === 'signin'
+                  ? 'bg-brand-accent text-white shadow-sm'
+                  : 'text-brand-textMuted hover:text-brand-textPrimary'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('signup')}
+              className={`py-1.5 rounded-md text-xs font-semibold transition ${
+                mode === 'signup'
+                  ? 'bg-brand-accent text-white shadow-sm'
+                  : 'text-brand-textMuted hover:text-brand-textPrimary'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-brand-textSecondary block">
-                Username / Email
+                Username
               </label>
               <div className="relative">
                 <User className="w-4 h-4 text-brand-textMuted absolute left-3 top-1/2 -translate-y-1/2" />
@@ -63,12 +102,63 @@ export default function LoginPage() {
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="mgr@acme"
+                  placeholder="you@org"
                   required
+                  autoComplete="username"
                   className="w-full bg-brand-elevated border border-brand-border rounded-lg pl-9 pr-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent font-mono"
                 />
               </div>
             </div>
+
+            {mode === 'signup' && (
+              <>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-brand-textSecondary block">
+                    Tenant Organization
+                  </label>
+                  <div className="relative">
+                    <Building2 className="w-4 h-4 text-brand-textMuted absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={tenant}
+                      onChange={(e) => setTenant(e.target.value)}
+                      placeholder="acme"
+                      required
+                      className="w-full bg-brand-elevated border border-brand-border rounded-lg pl-9 pr-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-brand-textSecondary block">
+                    Display Name <span className="text-brand-textMuted font-normal">(optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Alex Rivera"
+                    className="w-full bg-brand-elevated border border-brand-border rounded-lg px-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-brand-textSecondary block">
+                    Email <span className="text-brand-textMuted font-normal">(optional)</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-brand-textMuted absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="alex@company.com"
+                      className="w-full bg-brand-elevated border border-brand-border rounded-lg pl-9 pr-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent font-mono"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-brand-textSecondary block">
@@ -80,12 +170,20 @@ export default function LoginPage() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder={mode === 'signup' ? 'Min 10 characters' : '••••••••'}
+                  minLength={mode === 'signup' ? 10 : undefined}
                   required
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                   className="w-full bg-brand-elevated border border-brand-border rounded-lg pl-9 pr-3 py-2 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent font-mono"
                 />
               </div>
             </div>
+
+            {mode === 'signup' && (
+              <p className="text-[11px] text-brand-textMuted">
+                New accounts are created with the <span className="font-mono text-brand-secondary">developer</span> role. Manager privileges must be granted by a tenant manager or admin.
+              </p>
+            )}
 
             {error && (
               <div className="p-3 rounded-lg bg-brand-danger/15 border border-brand-danger/30 text-xs font-semibold text-brand-danger">
@@ -99,7 +197,12 @@ export default function LoginPage() {
               className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold bg-brand-accent hover:bg-brand-accentHover text-white transition shadow-glow disabled:opacity-50"
             >
               {loading ? (
-                <span>Authenticating…</span>
+                <span>{mode === 'signup' ? 'Creating account…' : 'Authenticating…'}</span>
+              ) : mode === 'signup' ? (
+                <>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Create Account</span>
+                </>
               ) : (
                 <>
                   <span>Sign In to Workspace</span>
@@ -108,50 +211,6 @@ export default function LoginPage() {
               )}
             </button>
           </form>
-
-          {/* Quick Demo Credentials Autofill */}
-          <div className="pt-4 border-t border-brand-border/60 space-y-2.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-textMuted block">
-              Quick Sign-In (Pre-Seeded Roles)
-            </span>
-            <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
-              <button
-                type="button"
-                onClick={() => setDemo('mgr@acme', 'demo123')}
-                className="p-2 rounded-lg bg-brand-elevated hover:bg-brand-elevated/80 border border-brand-border text-left transition"
-              >
-                <div className="font-bold text-brand-warning">mgr@acme</div>
-                <div className="text-[10px] text-brand-textMuted">Manager (Approver)</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDemo('dev@acme', 'demo123')}
-                className="p-2 rounded-lg bg-brand-elevated hover:bg-brand-elevated/80 border border-brand-border text-left transition"
-              >
-                <div className="font-bold text-brand-secondary">dev@acme</div>
-                <div className="text-[10px] text-brand-textMuted">Developer (Simulate)</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDemo('viewer@acme', 'demo123')}
-                className="p-2 rounded-lg bg-brand-elevated hover:bg-brand-elevated/80 border border-brand-border text-left transition"
-              >
-                <div className="font-bold text-brand-textPrimary">viewer@acme</div>
-                <div className="text-[10px] text-brand-textMuted">Viewer (Read-Only)</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDemo('dev@globex', 'demo123')}
-                className="p-2 rounded-lg bg-brand-elevated hover:bg-brand-elevated/80 border border-brand-border text-left transition"
-              >
-                <div className="font-bold text-brand-accent">dev@globex</div>
-                <div className="text-[10px] text-brand-textMuted">Globex Tenant</div>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

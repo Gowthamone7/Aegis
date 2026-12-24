@@ -15,11 +15,10 @@ import {
   HardDrive,
   Layers,
 } from 'lucide-react';
-import { getCurrentUser, login } from '../api.js';
+import { getCurrentUser, logout } from '../api.js';
 
 export default function OrganizationsPage() {
   const currentUser = getCurrentUser();
-  const [switching, setSwitching] = useState(false);
 
   const orgs = [
     {
@@ -28,7 +27,7 @@ export default function OrganizationsPage() {
       tier: 'Enterprise Platinum',
       domain: 'acme.corp.internal',
       status: 'Active',
-      isolatedDatabase: 'eka.db (tenant_id="acme" partition)',
+      isolatedDatabase: 'aegis_db (tenant="acme" isolation)',
       kmsKeyId: 'kms-us-east-1-acme-sec-9982',
       repositories: [
         { name: 'Gowthamone7/EKA-DevGuard', branch: 'main', sync: 'Live Connected (PAT Active)', webhook: 'Active (HMAC SHA-256)' },
@@ -48,7 +47,7 @@ export default function OrganizationsPage() {
       tier: 'Enterprise Gold',
       domain: 'globex-tech.io',
       status: 'Active',
-      isolatedDatabase: 'eka.db (tenant_id="globex" partition)',
+      isolatedDatabase: 'aegis_db (tenant="globex" isolation)',
       kmsKeyId: 'kms-eu-west-1-globex-sec-4421',
       repositories: [
         { name: 'globex/order-service', branch: 'master', sync: 'Synchronized', webhook: 'Active (HMAC SHA-256)' },
@@ -63,18 +62,9 @@ export default function OrganizationsPage() {
     },
   ];
 
-  const handleSwitchTenant = async (tenantId) => {
+  const handleSwitchTenant = (tenantId) => {
     if (tenantId === currentUser?.tenant) return;
-    setSwitching(true);
-    try {
-      const username = tenantId === 'globex' ? 'mgr@globex' : 'mgr@acme';
-      await login(username, 'demo123');
-      window.location.reload();
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setSwitching(false);
-    }
+    logout();
   };
 
   return (
@@ -114,7 +104,7 @@ export default function OrganizationsPage() {
               Strict Multi-Tenant Isolation Architecture
             </h3>
             <p className="text-xs text-brand-textMuted leading-relaxed">
-              Engineering Knowledge Agent enforces absolute tenant boundaries at every layer. Queries, runbooks, AST context, incident traces, unified diffs, and cryptographic audit ledger blocks are hard-partitioned by <code className="text-brand-secondary bg-brand-elevated px-1.5 py-0.5 rounded border border-brand-border text-[11px]">tenant_id</code>. Cross-tenant leakage is strictly prevented via JWT claims validation and SQL-level parameter binding.
+              AEGIS enforces absolute tenant boundaries at every layer. Queries, runbooks, AST context, incident traces, unified diffs, and cryptographic audit ledger blocks are hard-partitioned by <code className="text-brand-secondary bg-brand-elevated px-1.5 py-0.5 rounded border border-brand-border text-[11px]">tenant_id</code>. Cross-tenant leakage is strictly prevented via JWT claims validation and SQL-level parameter binding.
             </p>
           </div>
         </div>
@@ -229,20 +219,18 @@ export default function OrganizationsPage() {
                 <span className="text-xs text-brand-textMuted font-mono">Tenant ID: #{org.id}</span>
                 <button
                   onClick={() => handleSwitchTenant(org.id)}
-                  disabled={isCurrent || switching}
+                  disabled={isCurrent}
                   className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
                     isCurrent
                       ? 'bg-brand-elevated text-brand-textMuted cursor-default border border-brand-border'
                       : 'bg-brand-accent hover:bg-brand-accentHover text-white shadow-glow'
                   }`}
                 >
-                  {switching ? (
-                    <span>Switching context…</span>
-                  ) : isCurrent ? (
+                  {isCurrent ? (
                     <span>Active Session</span>
                   ) : (
                     <>
-                      <span>Switch to {org.name}</span>
+                      <span>Sign Out to Switch</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </>
                   )}

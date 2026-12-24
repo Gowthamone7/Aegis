@@ -1,11 +1,11 @@
-# EKA Prototype Presentation & Viva Guide
+# AEGIS Prototype Presentation & Viva Guide
 **Student:** Gowtham M S | **Supervisor:** Ravindra Kumar Agriya | **Date:** 14 November 2026
-**Project:** Engineering Knowledge Agent (DevGuard + CodeGuard) — Trustworthy Agentic AI
+**Project:** AEGIS (DevGuard + CodeGuard) — Trustworthy Agentic AI
 
 ---
 
 ## 1. Executive Summary (Your 60-Second Elevator Pitch)
-> "Good afternoon, respected supervisor and panel. Today I am presenting the prototype of the **Engineering Knowledge Agent (EKA)**. 
+> "Good afternoon, respected supervisor and panel. Today I am presenting the prototype of **AEGIS**. 
 > 
 > Modern software teams lose hours diagnosing broken CI/CD pipelines. While generative AI can suggest fixes, autonomous agents present serious risks: **hallucinations, unauthorized code changes, and prompt injections**.
 > 
@@ -65,7 +65,7 @@
 ### Step 5: Research Evaluation & Comparison Table
 - **Action:** Click on the **Metrics** tab.
 - **What to say to the Supervisor:**
-  > *"Finally, here are our benchmark results comparing an unconstrained baseline LLM against our grounded EKA pipeline:*
+  > *"Finally, here are our benchmark results comparing an unconstrained baseline LLM against our grounded AEGIS pipeline:*
   > - *Hallucination Rate: Reduced from **38.5% down to 0.0%** through citation grounding.*
   > - *Adversarial Injection Defense: **100.0%** blocked.*
   > - *Pipeline Latency: **~10ms** deterministic offline execution.*

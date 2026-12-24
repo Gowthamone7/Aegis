@@ -71,7 +71,7 @@ Open your browser to: **`http://127.0.0.1:8000/`**
 
 ### Step 5: Research & Evaluation Metrics
 1. Open the **Metrics** tab.
-2. Showcase the **RAG Baseline vs. EKA Agent comparison table**:
+2. Showcase the **RAG Baseline vs. AEGIS Agent comparison table**:
    - 0.0% Hallucination rate on grounded tasks.
    - 100.0% Injection defense rate.
    - Sub-25ms response latency with offline fallback.

@@ -1,5 +1,5 @@
 """
-EKA FastAPI Application
+AEGIS FastAPI Application
 
 Implements all FR1-FR12 REST API endpoints:
 - Auth & Health
@@ -69,7 +69,7 @@ log = logging.getLogger(__name__)
 init_db()
 
 app = FastAPI(
-    title="Engineering Knowledge Agent (EKA) API",
+    title="AEGIS API",
     description="Trustworthy Agentic AI System for Automated Build Failure Diagnosis",
     version="1.0.0",
 )
@@ -338,7 +338,7 @@ def health():
 
     return {
         "status": "healthy",
-        "service": "Engineering Knowledge Agent (EKA)",
+        "service": "AEGIS (DevGuard + CodeGuard)",
         "version": "1.0.0",
         "llm_provider": settings.llm_provider,
         "embeddings": settings.embeddings,
