@@ -50,3 +50,6 @@ Thumbs.db
 build/
 *.egg-info/
 *.whl
+*.dump
+*.db-shm
+*.db-wal
