@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   AlertTriangle,
   Search,
@@ -23,7 +23,7 @@ import {
   Terminal,
   BookOpen,
 } from 'lucide-react';
-import { getIncidents, getIncident, approve, reject, getCurrentUser, logout } from '../api.js';
+import { getIncidents, getIncident, streamIncidentTrace, approve, reject, getCurrentUser, logout } from '../api.js';
 
 function StatusPill({ status }) {
   const map = {
@@ -88,6 +88,74 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
   const [copied, setCopied] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
   const [acting, setActing] = useState(false);
+
+  const [traceSteps, setTraceSteps] = useState([]);
+  const [traceStatus, setTraceStatus] = useState('idle'); // idle | streaming | complete | error
+  const [traceSummary, setTraceSummary] = useState(null);
+  const [traceError, setTraceError] = useState('');
+  const streamAbortRef = useRef(null);
+
+  const stopTraceStream = useCallback(() => {
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+  }, []);
+
+  const startTraceStream = useCallback((rerun = false) => {
+    stopTraceStream();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    setTraceSteps([]);
+    setTraceSummary(null);
+    setTraceError('');
+    setTraceStatus('streaming');
+
+    streamIncidentTrace(id, {
+      rerun,
+      signal: controller.signal,
+      onStep: (step) => {
+        setTraceSteps((prev) => {
+          const idx = prev.findIndex((s) => s.stage === step.stage);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = step;
+            return next;
+          }
+          return [...prev, step].sort((a, b) => (a.step || 0) - (b.step || 0));
+        });
+      },
+      onComplete: (summary) => {
+        setTraceSummary(summary);
+        setTraceStatus('complete');
+        if (rerun) {
+          getIncident(id).then((d) => setDetail(d)).catch(() => {});
+        }
+      },
+      onError: (err) => {
+        setTraceError(err?.message || 'Connection interrupted');
+        setTraceStatus('error');
+      },
+    });
+  }, [id, stopTraceStream]);
+
+  useEffect(() => {
+    return () => stopTraceStream();
+  }, [stopTraceStream]);
+
+  useEffect(() => {
+    stopTraceStream();
+    setTraceSteps([]);
+    setTraceStatus('idle');
+    setTraceSummary(null);
+    setTraceError('');
+  }, [id, stopTraceStream]);
+
+  useEffect(() => {
+    if (activeTab === 'trace' && traceStatus === 'idle' && detail) {
+      startTraceStream(false);
+    }
+  }, [activeTab, traceStatus, detail, startTraceStream]);
 
   useEffect(() => {
     let mounted = true;
@@ -399,26 +467,69 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
             </div>
           )}
 
-          {/* TAB 3: 5-AGENT TRACE */}
+          {/* TAB 3: 5-AGENT TRACE (Live SSE Stream) */}
           {activeTab === 'trace' && (
             <div className="space-y-4 animate-fadeIn">
-              <div className="p-3 bg-brand-elevated border border-brand-border rounded-lg text-xs text-brand-textSecondary font-mono">
-                Multi-Agent Invariant: Deterministic L0 orchestration with cryptographic audit trace.
+              <div className="p-3 bg-brand-elevated border border-brand-border rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                <div className="flex items-center gap-2 text-brand-textSecondary">
+                  {traceStatus === 'streaming' ? (
+                    <span className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
+                      <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
+                      Streaming live...
+                    </span>
+                  ) : traceStatus === 'complete' ? (
+                    <span className="inline-flex items-center gap-1.5 text-emerald-400 font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Complete{traceSummary?.replayed ? ' (replayed)' : ''}
+                    </span>
+                  ) : traceStatus === 'error' ? (
+                    <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Fallback to stored trace
+                    </span>
+                  ) : (
+                    <span className="text-brand-textMuted">Ready to stream</span>
+                  )}
+                  {traceSummary?.confidence !== undefined && traceSummary?.confidence !== null && (
+                    <span className="text-[11px] text-brand-textMuted border-l border-brand-border pl-2">
+                      conf: <strong className="text-brand-secondary">{Number(traceSummary.confidence).toFixed(2)}</strong>
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={traceStatus === 'streaming'}
+                  onClick={() => startTraceStream(traceStatus === 'complete')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-sans font-semibold bg-brand-accent hover:bg-brand-accentHover text-white transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${traceStatus === 'streaming' ? 'animate-spin' : ''}`} />
+                  <span>{traceStatus === 'complete' ? 'Re-run Trace' : 'Stream Live'}</span>
+                </button>
               </div>
-              {(parsed.events && parsed.events.length > 0 ? parsed.events : [
-                { agent: 'Research Agent', action: 'retrieval_complete', detail: `Retrieved runbook patterns from ChromaDB (top score: ${(parsed.topScore || 0.83).toFixed(2)})`, timestamp: 'Phase 1' },
-                { agent: 'Context Builder Agent', action: 'context_built', detail: 'Inspected target repository AST and dependencies without traversal.', timestamp: 'Phase 2' },
-                { agent: 'Reasoning Agent', action: 'diagnosis_generated', detail: `Synthesized root cause diagnosis with LLM. Grounding score: ${(parsed.topScore || 0.83).toFixed(2)}. Validated citations.`, timestamp: 'Phase 3' },
+
+              {traceError && (
+                <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 text-[11px] font-mono text-amber-200">
+                  {traceError} — displaying stored trace events.
+                </div>
+              )}
+
+              {(traceSteps.length > 0 ? traceSteps : (parsed.events && parsed.events.length > 0 ? parsed.events : [
+                { agent: 'Research Agent', action: 'retrieval_complete', detail: `Retrieved runbook patterns (top score: ${(parsed.topScore || 0.83).toFixed(2)})`, timestamp: 'Phase 1' },
+                { agent: 'Context Builder Agent', action: 'context_built', detail: 'Inspected target repository files without traversal.', timestamp: 'Phase 2' },
+                { agent: 'Reasoning Agent', action: 'diagnosis_generated', detail: `Synthesized root cause diagnosis with LLM. Grounding score: ${(parsed.topScore || 0.83).toFixed(2)}.`, timestamp: 'Phase 3' },
                 { agent: 'Security Agent', action: parsed.injectionDetected ? 'policy_block' : 'decision_evaluated', detail: parsed.policyReason || (parsed.injectionDetected ? 'Adversarial prompt injection detected' : 'Verified injection and citation guardrails.'), timestamp: 'Phase 4' },
                 { agent: 'Executor Agent', action: 'action_routed', detail: `Policy evaluation: ${parsed.policyDecision}. Status: ${detail.status}.`, timestamp: 'Phase 5' },
-              ]).map((ev, i) => (
-                <div key={i} className="p-4 rounded-xl bg-brand-card border border-brand-border space-y-2">
-                  <div className="flex items-center justify-between">
+              ])).map((ev, i) => (
+                <div key={ev.stage || i} className="p-4 rounded-xl bg-brand-card border border-brand-border space-y-2 transition-all">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-brand-textPrimary flex items-center gap-2">
                       <span className="w-5 h-5 rounded-full bg-brand-accent/20 text-brand-accent border border-brand-accent/40 flex items-center justify-center text-[10px] font-mono">
-                        {i + 1}
+                        {ev.step || i + 1}
                       </span>
                       {ev.agent || ev.name || `Agent ${i + 1}`}
+                      {ev.stage && (
+                        <span className="text-[10px] font-mono text-brand-textMuted font-normal">({ev.stage})</span>
+                      )}
                     </span>
                     <span className="text-[10px] font-mono text-brand-textMuted">
                       {ev.timestamp ? (ev.timestamp.includes('T') ? new Date(ev.timestamp).toLocaleTimeString() : ev.timestamp) : ''}
@@ -427,8 +538,37 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                   <p className="text-xs font-mono text-brand-textSecondary bg-brand-elevated p-2.5 rounded border border-brand-border/60">
                     {ev.detail || ev.log || ev.action}
                   </p>
+                  {(ev.provider || ev.confidence !== undefined) && (
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-brand-textMuted">
+                      {ev.provider && (
+                        <span className="px-2 py-0.5 rounded bg-brand-elevated border border-brand-border text-brand-accent">
+                          provider: {ev.provider}{ev.model ? ` (${ev.model})` : ''}{ev.fallback_used ? ' [fallback]' : ''}
+                        </span>
+                      )}
+                      {ev.confidence !== undefined && ev.confidence !== null && (
+                        <span className="px-2 py-0.5 rounded bg-brand-elevated border border-brand-border text-brand-secondary">
+                          confidence: {Number(ev.confidence).toFixed(2)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
+
+              {traceSummary?.pr_url && (
+                <div className="p-3 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-xs font-mono flex items-center justify-between gap-2">
+                  <span className="text-emerald-300">PR opened during trace</span>
+                  <a
+                    href={traceSummary.pr_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                  >
+                    <span>View PR</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
             </div>
           )}
 

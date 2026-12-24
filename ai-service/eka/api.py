@@ -22,10 +22,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Header, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Header, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from dataclasses import asdict
 from pydantic import BaseModel
 
@@ -33,6 +33,7 @@ from .config import settings
 from .auth import (
     UserContext,
     create_token,
+    decode_token,
     get_current_user,
     hash_password,
     require_role,
@@ -55,7 +56,7 @@ from .db import (
     init_db,
 )
 from .scenarios import get_scenarios, get_scenario
-from .graph import run_pipeline
+from .graph import run_pipeline, iter_pipeline_events
 from .tools import GitHubTool, SlackTool
 from .github import (
     GitHubClient,
@@ -734,6 +735,194 @@ def get_incident_detail(
             ],
         }
         return detail
+
+
+def _format_sse(event: str, data: Dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _resolve_stream_user(request: Request, token: Optional[str]) -> UserContext:
+    """Authenticate SSE stream via Authorization: Bearer header or optional ?token= query param."""
+    raw_token = ""
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        raw_token = auth_header[7:].strip()
+    elif token:
+        raw_token = token.strip()
+
+    if not raw_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        payload = decode_token(raw_token)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    username = payload.get("sub", "")
+    if not username:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == username).first()
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+        return UserContext(username=user.username, tenant=user.tenant, role=user.role)
+
+
+_PIPELINE_STAGES = [
+    (1, "research", "Research Agent"),
+    (2, "context_builder", "Context Builder Agent"),
+    (3, "reasoning", "Reasoning Agent"),
+    (4, "security", "Security Agent"),
+    (5, "executor", "Executor Agent"),
+]
+
+
+def _replay_stage_events(inc: Incident, res_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    stored_events = res_data.get("events") if isinstance(res_data.get("events"), list) else []
+    llm_resp = res_data.get("llm_response") or {}
+    by_stage: Dict[str, Dict[str, Any]] = {}
+    for ev in stored_events:
+        if not isinstance(ev, dict):
+            continue
+        agent_l = str(ev.get("agent", "")).lower()
+        if "research" in agent_l:
+            by_stage["research"] = ev
+        elif "context" in agent_l:
+            by_stage["context_builder"] = ev
+        elif "reasoning" in agent_l:
+            by_stage["reasoning"] = ev
+        elif "security" in agent_l:
+            by_stage["security"] = ev
+        elif "executor" in agent_l:
+            by_stage["executor"] = ev
+
+    steps: List[Dict[str, Any]] = []
+    for step_num, stage_id, agent_name in _PIPELINE_STAGES:
+        ev = by_stage.get(stage_id, {})
+        payload: Dict[str, Any] = {
+            "step": step_num,
+            "stage": stage_id,
+            "agent": ev.get("agent", agent_name),
+            "action": ev.get("action", "completed" if ev else "skipped"),
+            "detail": ev.get("detail", f"Stage '{stage_id}' completed for incident #{inc.id}."),
+            "timestamp": ev.get("timestamp", inc.updated_at.isoformat() if inc.updated_at else datetime.now(timezone.utc).isoformat()),
+            "status": inc.status,
+            "replayed": True,
+        }
+        if stage_id == "research":
+            payload["confidence"] = res_data.get("top_score")
+        elif stage_id == "reasoning":
+            if llm_resp.get("provider"):
+                payload["provider"] = llm_resp.get("provider")
+            if llm_resp.get("model"):
+                payload["model"] = llm_resp.get("model")
+            if llm_resp.get("fallback_used") is not None:
+                payload["fallback_used"] = llm_resp.get("fallback_used")
+            payload["confidence"] = res_data.get("confidence", res_data.get("top_score"))
+        elif stage_id in ("security", "executor"):
+            if res_data.get("policy_decision"):
+                payload["policy_decision"] = res_data.get("policy_decision")
+            if stage_id == "executor" and res_data.get("pr_url"):
+                payload["pr_url"] = res_data.get("pr_url")
+            payload["confidence"] = res_data.get("confidence", res_data.get("top_score"))
+        steps.append(payload)
+    return steps
+
+
+@app.get("/api/incidents/{incident_id}/stream")
+def stream_incident_trace(
+    incident_id: int,
+    request: Request,
+    token: Optional[str] = Query(None),
+    rerun: bool = Query(False),
+):
+    """
+    Server-Sent Events endpoint streaming the 5-agent trace.
+    - Auth via Authorization: Bearer <jwt> header or ?token=<jwt> query param.
+    - Strictly tenant-scoped (returns 404 on cross-tenant access).
+    - Replays stored trace if incident already completed (unless rerun=true).
+    """
+    current_user = _resolve_stream_user(request, token)
+
+    with SessionLocal() as db:
+        inc = db.query(Incident).filter(Incident.id == incident_id).first()
+        if not inc or (current_user.role != ADMIN and inc.tenant != current_user.tenant):
+            raise HTTPException(status_code=404, detail="Incident not found")
+        inc_tenant = inc.tenant
+        inc_title = inc.title
+        inc_status = inc.status
+        res_data = json.loads(inc.result_json) if inc.result_json else {}
+        has_stored_events = isinstance(res_data.get("events"), list) and len(res_data["events"]) > 0
+        raw_log = res_data.get("raw_log") or f"Build failure incident #{incident_id}: {inc_title}"
+        replayed_steps = _replay_stage_events(inc, res_data) if (has_stored_events and not rerun) else []
+
+        def _event_gen():
+            if has_stored_events and not rerun:
+                for step_payload in replayed_steps:
+                    yield _format_sse("agent_step", step_payload)
+                yield _format_sse(
+                    "complete",
+                    {
+                        "incident_id": incident_id,
+                        "status": inc_status,
+                        "pr_url": res_data.get("pr_url"),
+                        "confidence": res_data.get("confidence", res_data.get("top_score")),
+                        "policy_decision": res_data.get("policy_decision"),
+                        "replayed": True,
+                    },
+                )
+                return
+
+            final_state: Dict[str, Any] = {}
+            for kind, payload in iter_pipeline_events(
+                tenant=inc_tenant,
+                raw_log=raw_log,
+                incident_id=incident_id,
+                username=current_user.username,
+                user_role=current_user.role,
+                title=inc_title,
+            ):
+                if kind == "agent_step":
+                    yield _format_sse("agent_step", payload)
+                elif kind == "final_state":
+                    final_state = payload
+
+            with SessionLocal() as save_db:
+                row = save_db.query(Incident).filter(Incident.id == incident_id).first()
+                if row is not None:
+                    row.status = final_state.get("status", row.status)
+                    row.result_json = json.dumps(final_state)
+                    save_db.commit()
+
+            yield _format_sse(
+                "complete",
+                {
+                    "incident_id": incident_id,
+                    "status": final_state.get("status", inc_status),
+                    "pr_url": final_state.get("pr_url"),
+                    "confidence": final_state.get("confidence", final_state.get("top_score")),
+                    "policy_decision": final_state.get("policy_decision"),
+                    "replayed": False,
+                },
+            )
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -145,6 +145,82 @@ export async function previewInvite(token) {
 export const getIncidents = () => get('/incidents');
 export const getIncident = (id) => get(`/incidents/${id}`);
 
+/**
+ * Stream the 5-agent trace via fetch + ReadableStream so JWT stays in Authorization header.
+ */
+export async function streamIncidentTrace(incidentId, { onStep, onComplete, onError, rerun = false, signal } = {}) {
+  const token = getToken();
+  const headers = { Accept: 'text/event-stream' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const qs = rerun ? '?rerun=true' : '';
+  try {
+    const res = await fetch(`${BASE}/incidents/${incidentId}/stream${qs}`, {
+      method: 'GET',
+      headers,
+      signal,
+    });
+
+    if (res.status === 401) {
+      localStorage.removeItem('aegis_token');
+      localStorage.removeItem('aegis_user');
+      window.location.href = '/login';
+      throw new Error('Unauthorized');
+    }
+
+    if (!res.ok || !res.body) {
+      const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+      throw new Error(err.detail || `Stream failed (HTTP ${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let completed = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+
+      for (const chunk of chunks) {
+        if (!chunk.trim()) continue;
+        let eventName = 'message';
+        const dataLines = [];
+        for (const line of chunk.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (dataLines.length === 0) continue;
+        try {
+          const payload = JSON.parse(dataLines.join('\n'));
+          if (eventName === 'agent_step' && onStep) {
+            onStep(payload);
+          } else if (eventName === 'complete') {
+            completed = true;
+            if (onComplete) onComplete(payload);
+          }
+        } catch (parseErr) {
+          if (onError) onError(parseErr);
+        }
+      }
+    }
+
+    if (!completed && onError) {
+      onError(new Error('Stream closed before completion'));
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    if (onError) onError(err);
+  }
+}
+
 // Approvals
 export const getApprovals = () => get('/approvals');
 export const approve = (id) => post(`/approvals/${id}/approve`, {});
