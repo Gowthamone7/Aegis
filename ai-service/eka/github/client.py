@@ -701,27 +701,27 @@ class GitHubClient:
         owner_repo: str,
         pr_number: int,
         commit_title: Optional[str] = None,
-        merge_method: str = "merge",
+        merge_method: str = "squash",
     ) -> Dict[str, Any]:
         """Merge a Pull Request synchronously after explicit approval."""
         if self.is_mock:
             return {
-                "merged": True,
-                "sha": "mock-merge-sha-1234567890",
-                "message": "Pull Request successfully merged (mock mode)",
+                "merged": False,
+                "error": "GITHUB_TOKEN is not configured — cannot merge pull request.",
                 "mock": True,
             }
 
-        with httpx.Client(timeout=self.timeout) as client:
-            payload: Dict[str, Any] = {"merge_method": merge_method}
-            if commit_title:
-                payload["commit_title"] = commit_title
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                payload: Dict[str, Any] = {"merge_method": merge_method}
+                if commit_title:
+                    payload["commit_title"] = commit_title
 
-            resp = client.put(
-                f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}/merge",
-                headers=self._headers(),
-                json=payload,
-            )
+                resp = client.put(
+                    f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}/merge",
+                    headers=self._headers(),
+                    json=payload,
+                )
             if resp.status_code == 200:
                 data = resp.json()
                 return {
@@ -736,28 +736,35 @@ class GitHubClient:
                 "status_code": resp.status_code,
                 "mock": False,
             }
+        except httpx.HTTPError as exc:
+            return {
+                "merged": False,
+                "error": f"GitHub merge request failed for PR #{pr_number}: {type(exc).__name__}",
+                "mock": False,
+            }
 
     async def merge_pull_request(
         self,
         owner_repo: str,
         pr_number: int,
         commit_title: Optional[str] = None,
-        merge_method: str = "merge",
+        merge_method: str = "squash",
     ) -> Dict[str, Any]:
         """Merge a Pull Request asynchronously after explicit approval."""
         if self.is_mock:
             return self.merge_pull_request_sync(owner_repo, pr_number, commit_title, merge_method)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            payload: Dict[str, Any] = {"merge_method": merge_method}
-            if commit_title:
-                payload["commit_title"] = commit_title
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                payload: Dict[str, Any] = {"merge_method": merge_method}
+                if commit_title:
+                    payload["commit_title"] = commit_title
 
-            resp = await client.put(
-                f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}/merge",
-                headers=self._headers(),
-                json=payload,
-            )
+                resp = await client.put(
+                    f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}/merge",
+                    headers=self._headers(),
+                    json=payload,
+                )
             if resp.status_code == 200:
                 data = resp.json()
                 return {
@@ -770,6 +777,112 @@ class GitHubClient:
                 "merged": False,
                 "error": f"Merge failed on {owner_repo} PR #{pr_number} (HTTP {resp.status_code}): {resp.text}",
                 "status_code": resp.status_code,
+                "mock": False,
+            }
+        except httpx.HTTPError as exc:
+            return {
+                "merged": False,
+                "error": f"GitHub merge request failed for PR #{pr_number}: {type(exc).__name__}",
+                "mock": False,
+            }
+
+    def close_pull_request_sync(
+        self,
+        owner_repo: str,
+        pr_number: int,
+        comment: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Optionally post a rejection comment and close a Pull Request synchronously."""
+        if self.is_mock:
+            return {
+                "closed": False,
+                "error": "GITHUB_TOKEN is not configured — cannot close pull request.",
+                "mock": True,
+            }
+
+        comment_posted = False
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                if comment and comment.strip():
+                    c_resp = client.post(
+                        f"{self._API_BASE}/repos/{owner_repo}/issues/{pr_number}/comments",
+                        headers=self._headers(),
+                        json={"body": comment.strip()},
+                    )
+                    comment_posted = c_resp.status_code in (200, 201)
+
+                resp = client.patch(
+                    f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}",
+                    headers=self._headers(),
+                    json={"state": "closed"},
+                )
+            if resp.status_code == 200:
+                return {
+                    "closed": True,
+                    "state": "closed",
+                    "comment_posted": comment_posted,
+                    "mock": False,
+                }
+            return {
+                "closed": False,
+                "comment_posted": comment_posted,
+                "error": f"Close failed on {owner_repo} PR #{pr_number} (HTTP {resp.status_code}): {resp.text}",
+                "status_code": resp.status_code,
+                "mock": False,
+            }
+        except httpx.HTTPError as exc:
+            return {
+                "closed": False,
+                "comment_posted": comment_posted,
+                "error": f"GitHub close request failed for PR #{pr_number}: {type(exc).__name__}",
+                "mock": False,
+            }
+
+    async def close_pull_request(
+        self,
+        owner_repo: str,
+        pr_number: int,
+        comment: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Optionally post a rejection comment and close a Pull Request asynchronously."""
+        if self.is_mock:
+            return self.close_pull_request_sync(owner_repo, pr_number, comment)
+
+        comment_posted = False
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                if comment and comment.strip():
+                    c_resp = await client.post(
+                        f"{self._API_BASE}/repos/{owner_repo}/issues/{pr_number}/comments",
+                        headers=self._headers(),
+                        json={"body": comment.strip()},
+                    )
+                    comment_posted = c_resp.status_code in (200, 201)
+
+                resp = await client.patch(
+                    f"{self._API_BASE}/repos/{owner_repo}/pulls/{pr_number}",
+                    headers=self._headers(),
+                    json={"state": "closed"},
+                )
+            if resp.status_code == 200:
+                return {
+                    "closed": True,
+                    "state": "closed",
+                    "comment_posted": comment_posted,
+                    "mock": False,
+                }
+            return {
+                "closed": False,
+                "comment_posted": comment_posted,
+                "error": f"Close failed on {owner_repo} PR #{pr_number} (HTTP {resp.status_code}): {resp.text}",
+                "status_code": resp.status_code,
+                "mock": False,
+            }
+        except httpx.HTTPError as exc:
+            return {
+                "closed": False,
+                "comment_posted": comment_posted,
+                "error": f"GitHub close request failed for PR #{pr_number}: {type(exc).__name__}",
                 "mock": False,
             }
 

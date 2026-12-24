@@ -144,6 +144,8 @@ export async function previewInvite(token) {
 // Incidents
 export const getIncidents = () => get('/incidents');
 export const getIncident = (id) => get(`/incidents/${id}`);
+export const mergeIncidentPR = (incidentId, payload = {}) => post(`/incidents/${incidentId}/pr/merge`, payload);
+export const rejectIncidentPR = (incidentId, payload = {}) => post(`/incidents/${incidentId}/pr/reject`, payload);
 
 /**
  * Stream the 5-agent trace via fetch + ReadableStream so JWT stays in Authorization header.

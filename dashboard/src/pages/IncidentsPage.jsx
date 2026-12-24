@@ -23,7 +23,7 @@ import {
   Terminal,
   BookOpen,
 } from 'lucide-react';
-import { getIncidents, getIncident, streamIncidentTrace, approve, reject, getCurrentUser, logout } from '../api.js';
+import { getIncidents, getIncident, streamIncidentTrace, approve, reject, mergeIncidentPR, rejectIncidentPR, getCurrentUser, logout } from '../api.js';
 
 function StatusPill({ status }) {
   const map = {
@@ -33,6 +33,10 @@ function StatusPill({ status }) {
     IN_PROGRESS: { bg: 'bg-sky-500/15 text-sky-300 border-sky-500/30', label: 'Analyzing' },
     BLOCKED: { bg: 'bg-rose-500/15 text-rose-400 border-rose-500/30', label: 'Blocked / Threat' },
     FAILED: { bg: 'bg-rose-500/15 text-rose-400 border-rose-500/30', label: 'Remediation Failed' },
+    merged: { bg: 'bg-purple-500/15 text-purple-300 border-purple-500/30', label: 'PR Merged' },
+    MERGED: { bg: 'bg-purple-500/15 text-purple-300 border-purple-500/30', label: 'PR Merged' },
+    rejected: { bg: 'bg-rose-500/15 text-rose-400 border-rose-500/30', label: 'PR Rejected' },
+    REJECTED: { bg: 'bg-rose-500/15 text-rose-400 border-rose-500/30', label: 'PR Rejected' },
     PENDING: { bg: 'bg-brand-elevated text-brand-textSecondary border-brand-border', label: 'Pending' },
   };
   const config = map[status] || map.PENDING;
@@ -88,6 +92,9 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
   const [copied, setCopied] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
   const [acting, setActing] = useState(false);
+  const [prRejectReason, setPrRejectReason] = useState('');
+  const [prActing, setPrActing] = useState(null); // 'merge' | 'reject' | null
+  const [prFeedback, setPrFeedback] = useState(null);
 
   const [traceSteps, setTraceSteps] = useState([]);
   const [traceStatus, setTraceStatus] = useState('idle'); // idle | streaming | complete | error
@@ -197,8 +204,43 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
       github_status: res.github_status || null,
       github_error: res.github_error || null,
       is_mock: res.is_mock || false,
+      pr_state: res.pr_state || (detail.status === 'merged' ? 'merged' : detail.status === 'rejected' ? 'closed' : (res.pr_url || res.pr_number ? 'open' : null)),
     };
   }, [detail]);
+
+  const handleMergePR = async () => {
+    if (!window.confirm(`Approve and merge PR #${parsed.pr_number || ''} on GitHub?`)) return;
+    setPrFeedback(null);
+    setPrActing('merge');
+    try {
+      const res = await mergeIncidentPR(detail.id, { merge_method: 'squash' });
+      setPrFeedback({ type: 'success', text: `PR #${res.pr_number} merged and recorded in SHA-256 audit log.` });
+      const updated = await getIncident(detail.id);
+      setDetail(updated);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setPrFeedback({ type: 'error', text: err.message || 'Failed to merge PR.' });
+    } finally {
+      setPrActing(null);
+    }
+  };
+
+  const handleRejectPR = async () => {
+    setPrFeedback(null);
+    setPrActing('reject');
+    try {
+      const res = await rejectIncidentPR(detail.id, { reason: prRejectReason.trim() || undefined });
+      setPrFeedback({ type: 'success', text: `PR #${res.pr_number} closed and recorded in SHA-256 audit log.` });
+      setPrRejectReason('');
+      const updated = await getIncident(detail.id);
+      setDetail(updated);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setPrFeedback({ type: 'error', text: err.message || 'Failed to reject/close PR.' });
+    } finally {
+      setPrActing(null);
+    }
+  };
 
   const handleCopyId = () => {
     setCopied(true);
@@ -666,8 +708,8 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                   </div>
                 )}
 
-                {/* Resolved / PR Created Banner */}
-                {detail.status === 'RESOLVED' && !parsed.github_error && (
+                {/* Resolved / PR Created / Merged / Rejected Banner */}
+                {(parsed.pr_url || parsed.pr_number || detail.status === 'RESOLVED' || detail.status === 'merged' || detail.status === 'rejected') && !parsed.github_error && (
                   <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3">
@@ -675,24 +717,27 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="text-xs font-bold text-emerald-300">
-                              {parsed.pr_number ? `Pull Request #${parsed.pr_number} Created` : 'Remediation Pull Request Opened'}
+                              {parsed.pr_number ? `Pull Request #${parsed.pr_number}` : 'Remediation Pull Request'}
                             </h4>
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-mono uppercase border ${
+                                parsed.pr_state === 'merged'
+                                  ? 'bg-purple-950/50 text-purple-300 border-purple-500/40'
+                                  : parsed.pr_state === 'closed'
+                                  ? 'bg-rose-950/50 text-rose-300 border-rose-500/40'
+                                  : 'bg-emerald-950/50 text-emerald-300 border-emerald-500/40'
+                              }`}
+                            >
+                              {parsed.pr_state === 'merged' ? 'Merged' : parsed.pr_state === 'closed' ? 'Rejected' : 'Open'}
+                            </span>
                             {parsed.is_mock && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-300 border border-amber-600/40 font-mono">
                                 Mock Mode
                               </span>
                             )}
-                            {!parsed.is_mock && parsed.pr_url && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-500/40 font-mono">
-                                Live GitHub
-                              </span>
-                            )}
                           </div>
                           <p className="text-xs text-brand-textMuted mt-1 font-mono">
                             Branch: <span className="text-brand-textPrimary font-semibold">{parsed.pr_branch || `eka/incident-${detail.id}`}</span> • Base: <span className="text-brand-textPrimary">main</span>
-                          </p>
-                          <p className="text-[11px] text-emerald-300/80 mt-1 font-mono">
-                            SHA-256 Cryptographic Audit Ledger Entry Committed
                           </p>
                         </div>
                       </div>
@@ -708,10 +753,59 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                         </a>
                       )}
                     </div>
-                    <div className="p-2.5 rounded-lg bg-emerald-950/20 border border-emerald-500/20 text-[11px] text-brand-textMuted flex items-center justify-between font-mono">
-                      <span>Guardrail: AI Agent never merges PRs directly.</span>
-                      <span className="text-emerald-400 font-semibold">State: Awaiting Human Merge</span>
-                    </div>
+
+                    {/* In-UI Merge / Reject Controls */}
+                    {user?.role === 'manager' || user?.role === 'admin' ? (
+                      parsed.pr_state === 'open' ? (
+                        <div className="pt-3 border-t border-emerald-500/20 space-y-2.5">
+                          <input
+                            type="text"
+                            value={prRejectReason}
+                            onChange={(e) => setPrRejectReason(e.target.value)}
+                            placeholder="Optional rejection reason (posted as PR comment when rejecting)…"
+                            className="w-full bg-brand-bg/80 border border-brand-border rounded-lg px-3 py-1.5 text-xs text-brand-textPrimary placeholder:text-brand-textMuted focus:outline-none focus:border-brand-accent"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={prActing !== null}
+                              onClick={handleMergePR}
+                              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition disabled:opacity-50"
+                            >
+                              {prActing === 'merge' ? 'Merging PR…' : 'Approve & Merge PR'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={prActing !== null}
+                              onClick={handleRejectPR}
+                              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 transition disabled:opacity-50"
+                            >
+                              {prActing === 'reject' ? 'Closing PR…' : 'Reject & Close PR'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="pt-2 border-t border-emerald-500/20 text-[11px] font-mono text-brand-textMuted">
+                          PR is {parsed.pr_state === 'merged' ? 'merged' : 'closed / rejected'} — merge and reject actions are disabled.
+                        </div>
+                      )
+                    ) : (
+                      <div className="pt-2 border-t border-emerald-500/20 text-[11px] font-mono text-brand-textMuted">
+                        Manager or Admin approval required to merge or reject PRs.
+                      </div>
+                    )}
+
+                    {prFeedback && (
+                      <div
+                        className={`p-2.5 rounded-lg border text-xs font-mono ${
+                          prFeedback.type === 'success'
+                            ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
+                            : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
+                        }`}
+                      >
+                        {prFeedback.text}
+                      </div>
+                    )}
                   </div>
                 )}
 

@@ -1173,6 +1173,202 @@ def approve_incident_direct(
         }
 
 
+class PRMergeRequest(BaseModel):
+    commit_title: Optional[str] = None
+    commit_message: Optional[str] = None
+    merge_method: str = "squash"
+    dry_run: bool = False
+
+
+class PRRejectRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+def _extract_pr_target(inc: Incident, res_data: Dict[str, Any], db) -> tuple[str, int]:
+    """Resolve (owner_repo, pr_number) from incident result_json or linked Approval."""
+    import re
+
+    pr_number = res_data.get("pr_number")
+    pr_url = res_data.get("pr_url") or ""
+    repo = res_data.get("pr_repo") or res_data.get("repo") or ""
+
+    appr = (
+        db.query(Approval)
+        .filter(Approval.incident_id == inc.id)
+        .order_by(Approval.id.desc())
+        .first()
+    )
+    if appr is not None:
+        if not pr_number and appr.pr_number:
+            pr_number = appr.pr_number
+        if not pr_url and appr.pr_url:
+            pr_url = appr.pr_url
+        if not repo and appr.repo:
+            repo = appr.repo
+
+    if not pr_number and pr_url:
+        m = re.search(r"/pull/(\d+)", pr_url)
+        if m:
+            pr_number = int(m.group(1))
+    if not repo and pr_url:
+        m_repo = re.search(r"github\.com/([^/]+/[^/]+)/pull/\d+", pr_url)
+        if m_repo:
+            repo = m_repo.group(1)
+    if not repo:
+        repo = settings.get_github_repos().get(inc.tenant, "")
+
+    if not pr_number or not repo:
+        raise HTTPException(
+            status_code=400,
+            detail="Incident does not have an associated GitHub Pull Request",
+        )
+    return repo, int(pr_number)
+
+
+@app.post("/api/incidents/{incident_id}/pr/merge")
+def merge_incident_pr(
+    incident_id: int,
+    req: Optional[PRMergeRequest] = None,
+    current_user: UserContext = Depends(require_role(MANAGER, ADMIN)),
+):
+    """Approve and merge an incident's open remediation Pull Request (manager/admin only)."""
+    body = req or PRMergeRequest()
+    with SessionLocal() as db:
+        inc = db.query(Incident).filter(Incident.id == incident_id).first()
+        if not inc or (current_user.role != ADMIN and inc.tenant != current_user.tenant):
+            raise HTTPException(status_code=404, detail="Incident not found")
+
+        res_data = json.loads(inc.result_json) if inc.result_json else {}
+        if res_data.get("pr_state") in ("merged", "closed") or inc.status in ("merged", "rejected"):
+            raise HTTPException(status_code=409, detail=f"Pull Request is already {res_data.get('pr_state') or inc.status}")
+
+        repo, pr_number = _extract_pr_target(inc, res_data, db)
+        if body.dry_run:
+            return {
+                "incident_id": incident_id,
+                "status": "dry_run",
+                "repo": repo,
+                "pr_number": pr_number,
+                "merged": False,
+            }
+
+        gh = get_github_client()
+        commit_title = body.commit_title or body.commit_message or f"[AEGIS] Merge remediation PR #{pr_number} for incident #{incident_id}"
+        merge_res = gh.merge_pull_request_sync(
+            owner_repo=repo,
+            pr_number=pr_number,
+            commit_title=commit_title,
+            merge_method=body.merge_method or "squash",
+        )
+        if not merge_res.get("merged"):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=merge_res.get("error", "GitHub PR merge failed"),
+            )
+
+        res_data["pr_state"] = "merged"
+        res_data["pr_number"] = pr_number
+        res_data["pr_repo"] = repo
+        res_data["merge_sha"] = merge_res.get("sha")
+        res_data["merged_by"] = current_user.username
+        inc.status = "merged"
+        inc.result_json = json.dumps(res_data)
+
+        appr = (
+            db.query(Approval)
+            .filter(Approval.incident_id == incident_id)
+            .order_by(Approval.id.desc())
+            .first()
+        )
+        if appr is not None:
+            appr.execution_status = "PR Merged"
+
+        db.commit()
+        append_audit(
+            db,
+            tenant=inc.tenant,
+            actor=current_user.username,
+            action="PR_MERGED",
+            detail=f"Incident #{incident_id} PR #{pr_number} merged on {repo} (method={body.merge_method}, sha={merge_res.get('sha') or 'n/a'})",
+        )
+        return {
+            "incident_id": incident_id,
+            "status": "merged",
+            "pr_state": "merged",
+            "pr_number": pr_number,
+            "repo": repo,
+            "pr_url": res_data.get("pr_url"),
+            "merge": merge_res,
+        }
+
+
+@app.post("/api/incidents/{incident_id}/pr/reject")
+def reject_incident_pr(
+    incident_id: int,
+    req: Optional[PRRejectRequest] = None,
+    current_user: UserContext = Depends(require_role(MANAGER, ADMIN)),
+):
+    """Reject and close an incident's open remediation Pull Request (manager/admin only)."""
+    reason = (req.reason.strip() if req and req.reason else "") or "Rejected by reviewer in AEGIS"
+    with SessionLocal() as db:
+        inc = db.query(Incident).filter(Incident.id == incident_id).first()
+        if not inc or (current_user.role != ADMIN and inc.tenant != current_user.tenant):
+            raise HTTPException(status_code=404, detail="Incident not found")
+
+        res_data = json.loads(inc.result_json) if inc.result_json else {}
+        if res_data.get("pr_state") in ("merged", "closed") or inc.status in ("merged", "rejected"):
+            raise HTTPException(status_code=409, detail=f"Pull Request is already {res_data.get('pr_state') or inc.status}")
+
+        repo, pr_number = _extract_pr_target(inc, res_data, db)
+        gh = get_github_client()
+        close_res = gh.close_pull_request_sync(
+            owner_repo=repo,
+            pr_number=pr_number,
+            comment=f"**AEGIS Remediation Rejected** by `{current_user.username}`: {reason}",
+        )
+        if not close_res.get("closed"):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=close_res.get("error", "GitHub PR close failed"),
+            )
+
+        res_data["pr_state"] = "closed"
+        res_data["pr_number"] = pr_number
+        res_data["pr_repo"] = repo
+        res_data["rejection_reason"] = reason
+        res_data["rejected_by"] = current_user.username
+        inc.status = "rejected"
+        inc.result_json = json.dumps(res_data)
+
+        appr = (
+            db.query(Approval)
+            .filter(Approval.incident_id == incident_id)
+            .order_by(Approval.id.desc())
+            .first()
+        )
+        if appr is not None:
+            appr.execution_status = "PR Rejected"
+
+        db.commit()
+        append_audit(
+            db,
+            tenant=inc.tenant,
+            actor=current_user.username,
+            action="PR_REJECTED",
+            detail=f"Incident #{incident_id} PR #{pr_number} closed on {repo} (reason={reason})",
+        )
+        return {
+            "incident_id": incident_id,
+            "status": "rejected",
+            "pr_state": "closed",
+            "pr_number": pr_number,
+            "repo": repo,
+            "pr_url": res_data.get("pr_url"),
+            "reason": reason,
+            "close": close_res,
+        }
+
+
 @app.post("/api/approvals/{approval_id}/reject")
 def reject_action(
     approval_id: int,
