@@ -88,10 +88,13 @@ def test_metrics_endpoint():
 
 
 def test_dashboard_static_serving():
-    from eka.api import serve_dashboard
+    from eka.api import DASHBOARD_DIST, serve_dashboard
     resp = serve_dashboard("")
-    assert hasattr(resp, "path")
-    assert str(resp.path).endswith("index.html")
+    if (DASHBOARD_DIST / "index.html").exists():
+        assert hasattr(resp, "path")
+        assert str(resp.path).endswith("index.html")
+    else:
+        assert resp.status_code == 404
 
 
 def test_developer_cannot_approve_action():

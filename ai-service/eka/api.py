@@ -1677,15 +1677,27 @@ async def get_github_pr_status(
 
 DASHBOARD_DIST = Path(__file__).resolve().parent.parent.parent / "dashboard" / "dist"
 
-if DASHBOARD_DIST.exists():
-    app.mount("/assets", StaticFiles(directory=str(DASHBOARD_DIST / "assets")), name="assets")
 
-    @app.get("/{full_path:path}")
-    def serve_dashboard(full_path: str):
-        index_file = DASHBOARD_DIST / "index.html"
-        requested = DASHBOARD_DIST / full_path
-        if requested.exists() and requested.is_file():
-            return FileResponse(requested)
-        if index_file.exists():
-            return FileResponse(index_file)
-        return {"status": "API active", "dashboard": "built in dashboard/dist"}
+def serve_dashboard(full_path: str):
+    if not DASHBOARD_DIST.exists():
+        return JSONResponse(
+            status_code=404,
+            content={"status": "API active", "dashboard": "not built (run npm run build in dashboard/)"},
+        )
+    index_file = DASHBOARD_DIST / "index.html"
+    requested = DASHBOARD_DIST / full_path
+    if requested.exists() and requested.is_file():
+        return FileResponse(requested)
+    if index_file.exists():
+        return FileResponse(index_file)
+    return JSONResponse(
+        status_code=404,
+        content={"status": "API active", "dashboard": "index.html not found in dashboard/dist"},
+    )
+
+
+if DASHBOARD_DIST.exists():
+    assets_dir = DASHBOARD_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+    app.add_api_route("/{full_path:path}", serve_dashboard, methods=["GET"])
