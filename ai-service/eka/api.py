@@ -30,6 +30,7 @@ from dataclasses import asdict
 from pydantic import BaseModel
 
 from .config import settings
+from .mailer import send_invite_email
 from .auth import (
     UserContext,
     create_token,
@@ -376,6 +377,11 @@ def create_invite(
 
     base_url = str(request.base_url).rstrip("/")
     invite_url = f"{base_url}/login?invite={raw_token}"
+    email_sent = (
+        send_invite_email(email_val, invite_url, tenant, role)
+        if email_val
+        else False
+    )
     return {
         "id": invite_id,
         "invite_url": invite_url,
@@ -384,6 +390,7 @@ def create_invite(
         "role": role,
         "email": email_val,
         "expires_at": expires_iso,
+        "email_sent": email_sent,
     }
 
 

@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # ── Slack ─────────────────────────────────────────────────────────────────
     slack_webhook_url: str = Field(default="", alias="SLACK_WEBHOOK_URL", repr=False)
 
+    # ── SMTP (optional one-time invite email delivery) ────────────────────────
+    smtp_host: str = Field(default="", alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, alias="SMTP_PORT")
+    smtp_user: str = Field(default="", alias="SMTP_USER")
+    smtp_password: str = Field(default="", alias="SMTP_PASSWORD", repr=False)
+    smtp_from: str = Field(default="", alias="SMTP_FROM")
+    smtp_use_tls: bool = Field(default=True, alias="SMTP_USE_TLS")
+
     # ── Security ──────────────────────────────────────────────────────────────
     webhook_secret: str = Field(default="changeme-webhook", alias="WEBHOOK_SECRET", repr=False)
     jwt_secret: str = Field(default="changeme-dev-only", alias="JWT_SECRET", repr=False)

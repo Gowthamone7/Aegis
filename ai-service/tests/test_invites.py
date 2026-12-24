@@ -3,14 +3,18 @@ Unit & Integration tests for One-Time Hashed User Invite Links (running on aegis
 """
 from __future__ import annotations
 
+import smtplib
 import uuid
 from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 from eka.api import app
 from eka.auth import ADMIN, DEVELOPER, MANAGER
+from eka.config import settings
 from eka.db import SessionLocal, User, UserInvite
+from eka.mailer import send_invite_email
 
 
 def _mgr_headers(client: TestClient) -> dict[str, str]:
@@ -194,3 +198,88 @@ def test_normal_signup_without_invite_forces_developer():
         with SessionLocal() as db:
             db.query(User).filter(User.username == uname).delete()
             db.commit()
+
+
+def test_invite_email_unset_smtp_returns_false():
+    client = TestClient(app)
+    mgr_headers = _mgr_headers(client)
+    invite_id = None
+    try:
+        with patch.object(settings, "smtp_host", ""):
+            r = client.post(
+                "/api/invites",
+                headers=mgr_headers,
+                json={"email": "nosmtp@acme.example", "role": DEVELOPER, "expires_hours": 24},
+            )
+        assert r.status_code == 201
+        data = r.json()
+        invite_id = data["id"]
+        assert data["email_sent"] is False
+        assert data["invite_url"]
+        assert send_invite_email("nosmtp@acme.example", data["invite_url"], "acme", DEVELOPER) is False
+    finally:
+        with SessionLocal() as db:
+            if invite_id is not None:
+                db.query(UserInvite).filter(UserInvite.id == invite_id).delete()
+                db.commit()
+
+
+def test_invite_calls_send_invite_email_when_configured():
+    client = TestClient(app)
+    mgr_headers = _mgr_headers(client)
+    invite_id = None
+    try:
+        with patch.object(settings, "smtp_host", "smtp.example.com"), patch(
+            "eka.api.send_invite_email", return_value=True
+        ) as mock_send:
+            r = client.post(
+                "/api/invites",
+                headers=mgr_headers,
+                json={"email": "welcome@acme.example", "role": MANAGER, "expires_hours": 48},
+            )
+        assert r.status_code == 201
+        data = r.json()
+        invite_id = data["id"]
+        assert data["email_sent"] is True
+        mock_send.assert_called_once_with(
+            "welcome@acme.example", data["invite_url"], "acme", MANAGER
+        )
+    finally:
+        with SessionLocal() as db:
+            if invite_id is not None:
+                db.query(UserInvite).filter(UserInvite.id == invite_id).delete()
+                db.commit()
+
+
+def test_send_invite_email_sends_and_handles_failure():
+    mock_server = MagicMock()
+    mock_smtp_cls = MagicMock()
+    mock_smtp_cls.return_value.__enter__.return_value = mock_server
+
+    with patch.object(settings, "smtp_host", "smtp.example.com"), patch.object(
+        settings, "smtp_port", 587
+    ), patch.object(settings, "smtp_user", "bot@example.com"), patch.object(
+        settings, "smtp_password", "app-secret"
+    ), patch.object(
+        settings, "smtp_from", "noreply@aegis.example"
+    ), patch.object(
+        settings, "smtp_use_tls", True
+    ), patch(
+        "eka.mailer.smtplib.SMTP", mock_smtp_cls
+    ):
+        ok = send_invite_email("dev@acme.example", "https://aegis.example/login?invite=tok123", "acme", DEVELOPER)
+        assert ok is True
+        mock_server.starttls.assert_called_once()
+        mock_server.login.assert_called_once_with("bot@example.com", "app-secret")
+        sent_msg = mock_server.send_message.call_args.args[0]
+        assert sent_msg["To"] == "dev@acme.example"
+        assert sent_msg["From"] == "noreply@aegis.example"
+        assert "acme" in sent_msg["Subject"]
+        assert sent_msg.is_multipart()
+
+    # SMTP failure must be caught and return False
+    failing_smtp = MagicMock(side_effect=smtplib.SMTPException("relay denied"))
+    with patch.object(settings, "smtp_host", "smtp.example.com"), patch.object(
+        settings, "smtp_port", 587
+    ), patch("eka.mailer.smtplib.SMTP", failing_smtp):
+        assert send_invite_email("dev@acme.example", "https://aegis.example/login?invite=tok123", "acme", DEVELOPER) is False
