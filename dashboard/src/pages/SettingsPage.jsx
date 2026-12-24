@@ -4,11 +4,12 @@ import {
   Server,
   Activity,
   User,
+  Users,
   Lock,
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
-import { getCurrentUser, getMe, updateMe, changePassword } from '../api.js';
+import { getCurrentUser, getMe, updateMe, changePassword, listUsers, updateUserRole } from '../api.js';
 
 export default function SettingsPage() {
   const localUser = getCurrentUser();
@@ -23,6 +24,12 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwMsg, setPwMsg] = useState(null);
   const [pwSaving, setPwSaving] = useState(false);
+
+  const [teamUsers, setTeamUsers] = useState([]);
+  const [pendingRoles, setPendingRoles] = useState({});
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamSavingId, setTeamSavingId] = useState(null);
+  const [teamMsg, setTeamMsg] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -90,6 +97,55 @@ export default function SettingsPage() {
   };
 
   const activeUser = profile || localUser;
+  const canManageTeam = activeUser?.role === 'manager' || activeUser?.role === 'admin';
+  const roleOptions = activeUser?.role === 'admin'
+    ? ['viewer', 'developer', 'manager', 'admin']
+    : ['viewer', 'developer', 'manager'];
+
+  useEffect(() => {
+    if (!canManageTeam) return;
+    let active = true;
+    setTeamLoading(true);
+    listUsers()
+      .then((rows) => {
+        if (!active) return;
+        setTeamUsers(rows || []);
+        const initRoles = {};
+        (rows || []).forEach((u) => {
+          initRoles[u.id] = u.role;
+        });
+        setPendingRoles(initRoles);
+      })
+      .catch((err) => {
+        if (active) setTeamMsg({ type: 'error', text: err.message || 'Failed to load team members.' });
+      })
+      .finally(() => {
+        if (active) setTeamLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageTeam]);
+
+  const handleSaveRole = async (targetUser) => {
+    const newRole = pendingRoles[targetUser.id];
+    if (!newRole || newRole === targetUser.role) return;
+    setTeamMsg(null);
+    setTeamSavingId(targetUser.id);
+    try {
+      const updated = await updateUserRole(targetUser.id, newRole);
+      setTeamUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setPendingRoles((prev) => ({ ...prev, [updated.id]: updated.role }));
+      setTeamMsg({
+        type: 'success',
+        text: `Updated ${updated.username} role to ${updated.role}.`,
+      });
+    } catch (err) {
+      setTeamMsg({ type: 'error', text: err.message || 'Failed to update role.' });
+    } finally {
+      setTeamSavingId(null);
+    }
+  };
 
   const systemProps = [
     { label: 'System Service', value: 'AEGIS', detail: 'DevGuard + CodeGuard' },
@@ -279,6 +335,120 @@ export default function SettingsPage() {
           </form>
         </div>
       </div>
+
+      {/* Team & Role Management (Managers & Admins only) */}
+      {canManageTeam && (
+        <div className="bg-brand-card border border-brand-border rounded-xl shadow-card overflow-hidden">
+          <div className="p-4 border-b border-brand-border bg-brand-sidebar flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-brand-textPrimary flex items-center gap-2">
+              <Users className="w-4 h-4 text-brand-accent" />
+              <span>Team & Role Management</span>
+            </h2>
+            <span className="text-[11px] font-mono text-brand-textMuted">
+              {activeUser?.role === 'admin' ? 'Scope: All Tenants' : `Scope: ${activeUser?.tenant?.toUpperCase()} Tenant`}
+            </span>
+          </div>
+
+          {teamMsg && (
+            <div
+              className={`mx-5 mt-4 p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                teamMsg.type === 'success'
+                  ? 'bg-brand-success/10 border-brand-success/30 text-brand-success'
+                  : 'bg-brand-danger/15 border-brand-danger/30 text-brand-danger'
+              }`}
+            >
+              {teamMsg.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              )}
+              <span>{teamMsg.text}</span>
+            </div>
+          )}
+
+          <div className="overflow-x-auto p-5">
+            {teamLoading ? (
+              <p className="text-xs text-brand-textMuted font-mono">Loading team members…</p>
+            ) : teamUsers.length === 0 ? (
+              <p className="text-xs text-brand-textMuted">No users found.</p>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-brand-border text-[10px] font-bold uppercase tracking-wider text-brand-textMuted">
+                    <th className="py-2 pr-4">User</th>
+                    <th className="py-2 pr-4">Email</th>
+                    {activeUser?.role === 'admin' && <th className="py-2 pr-4">Tenant</th>}
+                    <th className="py-2 pr-4">Current Role</th>
+                    <th className="py-2 pr-4">Created</th>
+                    <th className="py-2 text-right">Update Role</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-brand-border/60 font-mono">
+                  {teamUsers.map((u) => {
+                    const isSelf = u.username === activeUser?.username;
+                    const isProtectedAdmin = activeUser?.role !== 'admin' && u.role === 'admin';
+                    const isDisabled = isSelf || isProtectedAdmin || teamSavingId === u.id;
+                    const selectedRole = pendingRoles[u.id] ?? u.role;
+                    const hasChange = selectedRole !== u.role;
+                    return (
+                      <tr key={u.id} className="hover:bg-brand-elevated/30 transition">
+                        <td className="py-3 pr-4">
+                          <div className="font-semibold text-brand-textPrimary font-sans">
+                            {u.display_name || u.username}
+                            {isSelf && (
+                              <span className="ml-1.5 text-[10px] font-mono text-brand-textMuted">(you)</span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-brand-textMuted">{u.username}</div>
+                        </td>
+                        <td className="py-3 pr-4 text-brand-textSecondary">{u.email || '—'}</td>
+                        {activeUser?.role === 'admin' && (
+                          <td className="py-3 pr-4 text-brand-secondary uppercase">{u.tenant}</td>
+                        )}
+                        <td className="py-3 pr-4">
+                          <span className="px-2 py-0.5 rounded bg-brand-elevated border border-brand-border text-brand-accent capitalize">
+                            {u.role}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-4 text-brand-textMuted text-[11px]">
+                          {u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex items-center gap-2 justify-end">
+                            <select
+                              value={selectedRole}
+                              disabled={isDisabled}
+                              onChange={(e) =>
+                                setPendingRoles((prev) => ({ ...prev, [u.id]: e.target.value }))
+                              }
+                              title={isSelf ? 'You cannot change your own role' : isProtectedAdmin ? 'Only admins can modify admin accounts' : 'Select role'}
+                              className="bg-brand-elevated border border-brand-border rounded px-2 py-1 text-xs text-brand-textPrimary focus:outline-none focus:border-brand-accent disabled:opacity-50"
+                            >
+                              {roleOptions.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={isDisabled || !hasChange}
+                              onClick={() => handleSaveRole(u)}
+                              className="px-3 py-1 rounded text-xs font-sans font-semibold bg-brand-accent hover:bg-brand-accentHover text-white transition disabled:opacity-40"
+                            >
+                              {teamSavingId === u.id ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Configuration Grid */}
       <div className="bg-brand-card border border-brand-border rounded-xl shadow-card overflow-hidden">

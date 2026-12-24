@@ -119,6 +119,7 @@ export const post = (path, body) => request('POST', path, body);
 export const patch = (path, body) => request('PATCH', path, body);
 
 // Users & Profile
+export const listUsers = () => get('/users');
 export const getMe = () => get('/users/me');
 export const updateMe = ({ display_name, email }) => patch('/users/me', { display_name, email });
 export const changePassword = ({ current_password, new_password }) =>

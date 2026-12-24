@@ -240,3 +240,53 @@ def test_seed_demo_users_disabled_by_default_and_prod_jwt_validation():
     strong = Settings(ENV="prod", JWT_SECRET="a" * 32)
     assert len(strong.jwt_secret) == 32
 
+
+def test_list_users_rbac_and_tenant_scoping():
+    client = TestClient(app)
+    admin_uname = _unique_username("sysadmin")
+    try:
+        # Seed a temporary admin user in aegis_test_db
+        from eka.auth import hash_password
+
+        with SessionLocal() as db:
+            db.add(
+                User(
+                    username=admin_uname,
+                    pw_hash=hash_password("StrongAdminPass123!"),
+                    tenant="acme",
+                    role=ADMIN,
+                    display_name="Test Admin",
+                )
+            )
+            db.commit()
+
+        # Developer -> 403
+        dev_tok = client.post("/api/login", json={"username": "dev@acme", "password": "demo123"}).json()["access_token"]
+        assert client.get("/api/users", headers={"Authorization": f"Bearer {dev_tok}"}).status_code == 403
+
+        # Viewer -> 403
+        viewer_tok = client.post("/api/login", json={"username": "viewer@acme", "password": "demo123"}).json()["access_token"]
+        assert client.get("/api/users", headers={"Authorization": f"Bearer {viewer_tok}"}).status_code == 403
+
+        # Manager -> 200, only own tenant, never pw_hash
+        mgr_tok = client.post("/api/login", json={"username": "mgr@acme", "password": "demo123"}).json()["access_token"]
+        r_mgr = client.get("/api/users", headers={"Authorization": f"Bearer {mgr_tok}"})
+        assert r_mgr.status_code == 200
+        mgr_rows = r_mgr.json()
+        assert len(mgr_rows) >= 3
+        assert all(u["tenant"] == "acme" for u in mgr_rows)
+        assert all("pw_hash" not in u for u in mgr_rows)
+
+        # Admin -> 200, sees all tenants, never pw_hash
+        adm_tok = client.post("/api/login", json={"username": admin_uname, "password": "StrongAdminPass123!"}).json()["access_token"]
+        r_adm = client.get("/api/users", headers={"Authorization": f"Bearer {adm_tok}"})
+        assert r_adm.status_code == 200
+        adm_rows = r_adm.json()
+        tenants = {u["tenant"] for u in adm_rows}
+        assert "acme" in tenants and "globex" in tenants
+        assert all("pw_hash" not in u for u in adm_rows)
+    finally:
+        with SessionLocal() as db:
+            db.query(User).filter(User.username == admin_uname).delete()
+            db.commit()
+

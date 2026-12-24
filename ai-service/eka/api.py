@@ -232,6 +232,17 @@ def signup(req: SignupRequest):
     }
 
 
+@app.get("/api/users")
+def list_users(current_user: UserContext = Depends(require_role(MANAGER, ADMIN))):
+    """List users — admin sees all tenants; manager sees only their own tenant."""
+    with SessionLocal() as db:
+        q = db.query(User)
+        if current_user.role != ADMIN:
+            q = q.filter(User.tenant == current_user.tenant)
+        users = q.order_by(User.id.asc()).all()
+        return [_serialize_user(u) for u in users]
+
+
 @app.get("/api/users/me")
 def get_my_profile(current_user: UserContext = Depends(get_current_user)):
     """Return authenticated user's profile (never exposes pw_hash)."""
