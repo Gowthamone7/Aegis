@@ -110,6 +110,9 @@ class OfflineModelProvider(BaseModelProvider):
                     "fix_description": match["fix"],
                     "citations": citations,
                 }),
+                provider="offline",
+                model=self.model_name,
+                fallback_used=False,
             )
 
         # Fallback for unrecognized error
@@ -128,6 +131,9 @@ class OfflineModelProvider(BaseModelProvider):
                 "citations": [],
                 "keywords": words,
             }),
+            provider="offline",
+            model=self.model_name,
+            fallback_used=False,
         )
 
     def diagnose_sync(

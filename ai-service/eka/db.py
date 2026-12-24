@@ -85,7 +85,12 @@ class Approval(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     tenant = Column(String(80), nullable=False, index=True)
-    incident_id = Column(Integer, nullable=False, index=True)
+    incident_id = Column(
+        Integer,
+        ForeignKey("incidents.id", ondelete="RESTRICT", name="fk_approvals_incident_id"),
+        nullable=False,
+        index=True,
+    )
     tool = Column(String(80), nullable=False)
     payload_json = Column(Text, nullable=True)
     # pending / approved / rejected
@@ -141,22 +146,45 @@ class AuditLog(Base):
 
 def build_engine(database_url: str | None = None):
     url = database_url or settings.database_url
-    engine = create_engine(
-        url,
-        connect_args={"check_same_thread": False} if url.startswith("sqlite") else {},
-        echo=(settings.env == "dev"),
-    )
-    # Enable WAL mode for SQLite
     if url.startswith("sqlite"):
+        engine = create_engine(
+            url,
+            connect_args={"check_same_thread": False},
+            echo=(settings.env == "dev"),
+        )
         @event.listens_for(engine, "connect")
         def _set_wal(dbapi_conn, _record):
             dbapi_conn.execute("PRAGMA journal_mode=WAL")
             dbapi_conn.execute("PRAGMA foreign_keys=ON")
+    else:
+        # PostgreSQL with connection pooling & explicit UTC timezone
+        engine = create_engine(
+            url,
+            pool_size=10,
+            max_overflow=20,
+            pool_pre_ping=True,
+            pool_recycle=1800,
+            connect_args={"options": "-c timezone=utc"},
+            echo=(settings.env == "dev"),
+        )
     return engine
 
 
 _engine = None
 _SessionLocal = None
+
+
+def reset_engine(database_url: str | None = None) -> None:
+    """Dispose cached engine/session factory and optionally re-bind to a new URL."""
+    global _engine, _SessionLocal
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _SessionLocal = None
+    if database_url is not None:
+        settings.database_url = database_url
+        _engine = build_engine(database_url)
+        _SessionLocal = sessionmaker(bind=_engine, autocommit=False, autoflush=False)
 
 
 def get_engine():
@@ -197,7 +225,9 @@ def get_db():
 # ─────────────────────────── init / seed ──────────────────────────────────────
 
 def _migrate_approvals_schema(eng) -> None:
-    """Ensure newly added columns exist in approvals table for existing sqlite db."""
+    """Ensure newly added columns exist in approvals table for legacy sqlite db."""
+    if not str(eng.url).startswith("sqlite"):
+        return
     try:
         from sqlalchemy import text
         with eng.connect() as conn:
@@ -221,8 +251,9 @@ def _migrate_approvals_schema(eng) -> None:
 def init_db(engine=None) -> None:
     """Create all tables and seed demo users."""
     eng = engine or get_engine()
-    Base.metadata.create_all(bind=eng)
-    _migrate_approvals_schema(eng)
+    if str(eng.url).startswith("sqlite"):
+        Base.metadata.create_all(bind=eng)
+        _migrate_approvals_schema(eng)
     log.info("Database tables created/verified.")
     with SessionLocal() as db:
         seed_demo_users(db)
@@ -269,6 +300,8 @@ def _compute_hash(
 
 def _format_ts(dt: Any) -> str:
     if hasattr(dt, "strftime"):
+        if hasattr(dt, "tzinfo") and dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%S")
     return str(dt)
 

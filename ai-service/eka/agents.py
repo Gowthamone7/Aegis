@@ -121,9 +121,7 @@ def reasoning_agent(state: Dict[str, Any]) -> Dict[str, Any]:
     code_ctx = state.get("code_context", {})
 
     llm = get_llm()
-    # OfflineLLM analyze is synchronous and instant
-    pattern_text = "\n".join(c.get("text", "") for c in chunks)
-    resp: LLMResponse = llm.analyze(pattern_text, log_text)
+    resp: LLMResponse = llm.diagnose_sync(tenant, log_text, chunks, code_ctx)
 
     if resp.pattern_id != "unknown" and chunks:
         citations = []
@@ -145,7 +143,11 @@ def reasoning_agent(state: Dict[str, Any]) -> Dict[str, Any]:
     state["events"].append({
         "agent": "Reasoning Agent",
         "action": "diagnosis_generated",
-        "detail": f"Pattern: {resp.pattern_id}, Confidence: {resp.confidence:.2f}, Citations: {len(resp.citations)}",
+        "detail": (
+            f"Provider: {resp.provider or llm.provider_name}"
+            f"{' (fallback)' if resp.fallback_used else ''}, "
+            f"Pattern: {resp.pattern_id}, Confidence: {resp.confidence:.2f}, Citations: {len(resp.citations)}"
+        ),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     })
     return state
@@ -224,67 +226,112 @@ def executor_agent(state: Dict[str, Any]) -> Dict[str, Any]:
 
     gh = GitHubTool()
 
-    if decision == "ALLOW":
-        repo = settings.get_github_repos().get(tenant)
-        pr_res = gh.create_pr_sync(
-            tenant=tenant,
-            incident_id=incident_id,
-            title=title,
-            diagnosis=diagnosis,
-            fix=fix,
-            citations=citations,
-            repo=repo,
-        )
-        if pr_res.success:
-            state["pr_url"] = pr_res.url
-            state["pr_number"] = pr_res.number
-            state["pr_branch"] = pr_res.branch
-            state["status"] = "PR_OPENED"
-            state["events"].append({
-                "agent": "Executor Agent",
-                "action": "pr_opened",
-                "detail": f"Pull Request #{pr_res.number or 'mock'} opened at {pr_res.url} (branch: {pr_res.branch})",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            })
-        else:
+    def _validate_incident() -> Optional[int]:
+        inc_id_str = str(incident_id).strip() if incident_id is not None else ""
+        if (
+            isinstance(incident_id, bool)
+            or not (inc_id_str.isascii() and inc_id_str.isdigit())
+            or int(inc_id_str) <= 0
+        ):
+            action = "approval_rejected" if decision == "CONFIRM" else "action_rejected"
+            reason = f"Invalid incident_id {incident_id!r}: cannot proceed with {decision}"
+            log.warning(reason)
             state["status"] = "FAILED"
-            state["github_error"] = pr_res.error
+            state["error"] = reason
             state["events"].append({
                 "agent": "Executor Agent",
-                "action": "pr_failed",
-                "detail": f"Pull Request creation failed: {pr_res.error}",
+                "action": action,
+                "detail": reason,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             })
+            return None
 
-    elif decision == "CONFIRM":
-        # Create approval record in DB
+        inc_id_int = int(inc_id_str)
         with SessionLocal() as db_sess:
-            inc_id_int = int(incident_id) if str(incident_id).isdigit() else 1
-            target_repo = settings.get_github_repos().get(tenant, f"{tenant}/incident-repo")
-            source_branch = f"eka/incident-{inc_id_int}"
-            appr = Approval(
+            incident = (
+                db_sess.query(Incident)
+                .filter(Incident.id == inc_id_int, Incident.tenant == tenant)
+                .first()
+            )
+        if incident is None:
+            action = "approval_rejected" if decision == "CONFIRM" else "action_rejected"
+            reason = f"Incident {inc_id_int} not found for tenant '{tenant}': cannot proceed with {decision}"
+            log.warning(reason)
+            state["status"] = "FAILED"
+            state["error"] = reason
+            state["events"].append({
+                "agent": "Executor Agent",
+                "action": action,
+                "detail": reason,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+            return None
+        return inc_id_int
+
+    if decision == "ALLOW":
+        inc_id_int = _validate_incident()
+        if inc_id_int is not None:
+            repo = settings.get_github_repos().get(tenant)
+            pr_res = gh.create_pr_sync(
                 tenant=tenant,
                 incident_id=inc_id_int,
-                tool="create_github_pr",
-                payload_json=fix,
-                status="pending",
-                repo=target_repo,
-                source_branch=source_branch,
-                target_branch="main",
-                execution_status="Awaiting Approval",
+                title=title,
+                diagnosis=diagnosis,
+                fix=fix,
+                citations=citations,
+                repo=repo,
             )
-            db_sess.add(appr)
-            db_sess.commit()
-            db_sess.refresh(appr)
-            state["approval_id"] = appr.id
+            if pr_res.success:
+                state["pr_url"] = pr_res.url
+                state["pr_number"] = pr_res.number
+                state["pr_branch"] = pr_res.branch
+                state["status"] = "PR_OPENED"
+                state["events"].append({
+                    "agent": "Executor Agent",
+                    "action": "pr_opened",
+                    "detail": f"Pull Request #{pr_res.number or 'mock'} opened at {pr_res.url} (branch: {pr_res.branch})",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                })
+            else:
+                state["status"] = "FAILED"
+                state["github_error"] = pr_res.error
+                state["events"].append({
+                    "agent": "Executor Agent",
+                    "action": "pr_failed",
+                    "detail": f"Pull Request creation failed: {pr_res.error}",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                })
 
-        state["status"] = "AWAITING_APPROVAL"
-        state["events"].append({
-            "agent": "Executor Agent",
-            "action": "approval_queued",
-            "detail": f"Action held pending manager approval (Approval ID: {state.get('approval_id')})",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+    elif decision == "CONFIRM":
+        inc_id_int = _validate_incident()
+        if inc_id_int is not None:
+            # Create approval record in DB
+            with SessionLocal() as db_sess:
+                target_repo = settings.get_github_repos().get(tenant, f"{tenant}/incident-repo")
+                source_branch = f"eka/incident-{inc_id_int}"
+                appr = Approval(
+                    tenant=tenant,
+                    incident_id=inc_id_int,
+                    tool="create_github_pr",
+                    payload_json=fix,
+                    status="pending",
+                    repo=target_repo,
+                    source_branch=source_branch,
+                    target_branch="main",
+                    execution_status="Awaiting Approval",
+                )
+                db_sess.add(appr)
+                db_sess.commit()
+                db_sess.refresh(appr)
+                state["approval_id"] = appr.id
+
+            state["status"] = "AWAITING_APPROVAL"
+            state["events"].append({
+                "agent": "Executor Agent",
+                "action": "approval_queued",
+                "detail": f"Action held pending manager approval (Approval ID: {state.get('approval_id')})",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
 
     else:
         # BLOCK or ESCALATED

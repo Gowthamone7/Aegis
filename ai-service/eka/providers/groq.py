@@ -15,10 +15,12 @@ import httpx
 from .base import (
     BaseModelProvider,
     LLMResponse,
+    ProviderUnavailableError,
     SYSTEM_DIAGNOSIS_PROMPT,
     build_user_prompt,
     parse_structured_json,
     redact_secrets_from_log,
+    run_coro_sync,
 )
 from .offline import OfflineModelProvider
 from ..config import settings
@@ -62,7 +64,7 @@ class GroqModelProvider(BaseModelProvider):
     ) -> str:
         if not self._api_key:
             log.warning("GROQ_API_KEY missing — routing through offline fallback.")
-            return await self._offline.generate(system_prompt, user_prompt, temperature, max_tokens, response_format)
+            raise ProviderUnavailableError("GROQ_API_KEY is not configured")
 
         headers = {
             "Content-Type": "application/json",
@@ -100,7 +102,7 @@ class GroqModelProvider(BaseModelProvider):
                             await asyncio.sleep(wait)
                             continue
                         log.error("Groq rate limit exceeded max retries. Falling back to offline provider.")
-                        return await self._offline.generate(system_prompt, user_prompt, temperature, max_tokens, response_format)
+                        raise ProviderUnavailableError("Groq rate limit (429) exceeded max retries")
 
                     resp.raise_for_status()
                     data = resp.json()
@@ -113,17 +115,24 @@ class GroqModelProvider(BaseModelProvider):
                     )
                     if attempt == self._max_retries:
                         log.error("Groq unreachable. Falling back to offline provider.")
-                        return await self._offline.generate(system_prompt, user_prompt, temperature, max_tokens, response_format)
+                        raise ProviderUnavailableError(
+                            f"Groq network error: {redact_secrets_from_log(str(exc))}"
+                        ) from exc
                     await asyncio.sleep(2 ** attempt)
+
+                except ProviderUnavailableError:
+                    raise
 
                 except Exception as exc:
                     log.error(
                         "Unexpected Groq client error: %s",
                         redact_secrets_from_log(str(exc)),
                     )
-                    return await self._offline.generate(system_prompt, user_prompt, temperature, max_tokens, response_format)
+                    raise ProviderUnavailableError(
+                        f"Groq client error: {redact_secrets_from_log(str(exc))}"
+                    ) from exc
 
-        return await self._offline.generate(system_prompt, user_prompt, temperature, max_tokens, response_format)
+        raise ProviderUnavailableError("Groq request failed after retries")
 
     async def diagnose(
         self,
@@ -133,15 +142,14 @@ class GroqModelProvider(BaseModelProvider):
         code_context: Dict[str, str],
     ) -> LLMResponse:
         user_msg = build_user_prompt(retrieved_chunks, log_text, code_context)
-        raw_text = await self.generate(
-            system_prompt=SYSTEM_DIAGNOSIS_PROMPT,
-            user_prompt=user_msg,
-            temperature=0.0,
-            max_tokens=600,
-            response_format={"type": "json_object"},
-        )
-
         try:
+            raw_text = await self.generate(
+                system_prompt=SYSTEM_DIAGNOSIS_PROMPT,
+                user_prompt=user_msg,
+                temperature=0.0,
+                max_tokens=600,
+                response_format={"type": "json_object"},
+            )
             parsed = parse_structured_json(raw_text)
             return LLMResponse(
                 diagnosis=str(parsed.get("diagnosis", "")),
@@ -150,10 +158,19 @@ class GroqModelProvider(BaseModelProvider):
                 fix_description=str(parsed.get("fix_description", "")),
                 citations=list(parsed.get("citations", [])),
                 raw_text=raw_text,
+                provider="groq",
+                model=self._model,
+                fallback_used=False,
             )
         except Exception as e:
-            log.warning("Could not parse JSON from Groq output: %s. Falling back to offline.", e)
-            return await self._offline.diagnose(tenant, log_text, retrieved_chunks, code_context)
+            log.warning(
+                "Groq diagnosis unavailable (%s). Falling back to offline.",
+                redact_secrets_from_log(str(e)),
+            )
+            fallback = await self._offline.diagnose(tenant, log_text, retrieved_chunks, code_context)
+            fallback.provider = "offline"
+            fallback.fallback_used = True
+            return fallback
 
     def diagnose_sync(
         self,
@@ -162,7 +179,7 @@ class GroqModelProvider(BaseModelProvider):
         retrieved_chunks: List[Dict[str, Any]],
         code_context: Dict[str, str],
     ) -> LLMResponse:
-        return self._offline.diagnose_sync(tenant, log_text, retrieved_chunks, code_context)
+        return run_coro_sync(self.diagnose(tenant, log_text, retrieved_chunks, code_context))
 
     def analyze(self, pattern_text: str, log_text: str) -> LLMResponse:
         """Synchronous wrapper falls back to offline engine."""

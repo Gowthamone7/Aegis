@@ -3,6 +3,10 @@ Unit tests for EKA AI Model Provider Abstraction Layer (Phase 2)
 Tests Groq, Ollama, Offline providers, fallback behavior, and secret redaction.
 """
 import json
+import logging
+from unittest.mock import AsyncMock, MagicMock, patch
+import httpx
+from eka.agents import reasoning_agent
 from eka.providers import (
     BaseModelProvider,
     LLMResponse,
@@ -75,6 +79,8 @@ def test_groq_fallback_when_unconfigured():
     res = provider.diagnose_sync("acme", "OutOfMemoryError in build", chunks, {})
     assert isinstance(res, LLMResponse)
     assert res.pattern_id == "oom"
+    assert res.provider == "offline"
+    assert res.fallback_used is True
 
 
 def test_ollama_fallback_when_daemon_unreachable():
@@ -84,6 +90,8 @@ def test_ollama_fallback_when_daemon_unreachable():
     res = provider.diagnose_sync("acme", "FATAL: java.lang.OutOfMemoryError", [], {})
     assert isinstance(res, LLMResponse)
     assert res.pattern_id == "oom"
+    assert res.provider == "offline"
+    assert res.fallback_used is True
 
 
 def test_secret_redaction_in_provider_logs():
@@ -122,3 +130,195 @@ def test_factory_and_agent_decoupling():
     # get_llm() returns BaseModelProvider
     llm = get_llm()
     assert isinstance(llm, BaseModelProvider)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase AI-2 Mocked Live-Inference & Fallback Tests (Offline CI-Safe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _make_async_client_mock(post_side_effect):
+    client = MagicMock()
+    client.post = AsyncMock(side_effect=post_side_effect)
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=client)
+    cm.__aexit__ = AsyncMock(return_value=None)
+    return cm, client
+
+
+def test_groq_diagnose_sync_live_path():
+    payload = {
+        "choices": [{
+            "message": {
+                "content": json.dumps({
+                    "diagnosis": "JVM heap exhausted during order loading.",
+                    "pattern_id": "oom",
+                    "confidence": 0.91,
+                    "fix_description": "Set -Xmx2g in JAVA_OPTS.",
+                    "citations": ["acme-oom-001"],
+                })
+            }
+        }]
+    }
+    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    cm, client = _make_async_client_mock([httpx.Response(200, json=payload, request=req)])
+
+    provider = GroqModelProvider(api_key="gsk_testmockkey1234567890", model="llama-3.3-70b-versatile", max_retries=1)
+    with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError: Java heap space", [], {})
+
+    assert res.provider == "groq"
+    assert res.model == "llama-3.3-70b-versatile"
+    assert res.fallback_used is False
+    assert res.pattern_id == "oom"
+    assert res.confidence == 0.91
+    assert "JVM heap" in res.diagnosis
+    assert res.fix_description == "Set -Xmx2g in JAVA_OPTS."
+
+    call_args = client.post.call_args
+    assert call_args.args[0].endswith("/chat/completions")
+    assert call_args.kwargs["json"]["response_format"] == {"type": "json_object"}
+
+
+def test_groq_timeout_fallback():
+    cm, _ = _make_async_client_mock([httpx.TimeoutException("request timed out")])
+    provider = GroqModelProvider(api_key="gsk_testmockkey1234567890", max_retries=1)
+    with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+
+    assert res.provider == "offline"
+    assert res.fallback_used is True
+    assert res.pattern_id == "oom"
+
+
+def test_groq_rate_limit_429_fallback():
+    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    resp_429 = httpx.Response(429, headers={"Retry-After": "0"}, text="rate limited", request=req)
+    cm, _ = _make_async_client_mock([resp_429, resp_429])
+    provider = GroqModelProvider(api_key="gsk_testmockkey1234567890", max_retries=2)
+    with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+
+    assert res.provider == "offline"
+    assert res.fallback_used is True
+    assert res.pattern_id == "oom"
+
+
+def test_groq_http_500_fallback():
+    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    resp_500 = httpx.Response(500, text="internal server error", request=req)
+    cm, _ = _make_async_client_mock([resp_500])
+    provider = GroqModelProvider(api_key="gsk_testmockkey1234567890", max_retries=1)
+    with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+
+    assert res.provider == "offline"
+    assert res.fallback_used is True
+    assert res.pattern_id == "oom"
+
+
+def test_groq_invalid_json_fallback():
+    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    payload = {"choices": [{"message": {"content": "NOT VALID JSON AT ALL"}}]}
+    cm, _ = _make_async_client_mock([httpx.Response(200, json=payload, request=req)])
+    provider = GroqModelProvider(api_key="gsk_testmockkey1234567890", max_retries=1)
+    with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+
+    assert res.provider == "offline"
+    assert res.fallback_used is True
+    assert res.pattern_id == "oom"
+
+
+def test_groq_fallback_uses_raw_log_not_chunk_text():
+    cm, _ = _make_async_client_mock([httpx.TimeoutException("timed out")])
+    provider = GroqModelProvider(api_key="gsk_testmockkey1234567890", max_retries=1)
+    chunks = [{"id": "acme-oom-001", "text": "OutOfMemoryError Java heap space runbook", "metadata": {"page": 1}, "score": 0.7}]
+    with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "xyzzy unknown hardware cosmic ray", chunks, {})
+
+    assert res.provider == "offline"
+    assert res.fallback_used is True
+    assert res.pattern_id == "unknown"
+
+
+def test_ollama_diagnose_sync_live_path_qwen():
+    payload = {
+        "message": {
+            "content": json.dumps({
+                "diagnosis": "Container hit JVM heap limit.",
+                "pattern_id": "oom",
+                "confidence": 0.87,
+                "fix_description": "Increase -Xmx to 2048m.",
+                "citations": ["acme-oom-001"],
+            })
+        }
+    }
+    req = httpx.Request("POST", "http://localhost:11434/api/chat")
+    cm, client = _make_async_client_mock([httpx.Response(200, json=payload, request=req)])
+
+    provider = OllamaModelProvider(base_url="http://localhost:11434", model="qwen2.5:3b", max_retries=1)
+    with patch("eka.providers.ollama.httpx.AsyncClient", return_value=cm):
+        res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+
+    assert res.provider == "ollama"
+    assert res.model == "qwen2.5:3b"
+    assert res.fallback_used is False
+    assert res.pattern_id == "oom"
+    assert res.confidence == 0.87
+
+    call_args = client.post.call_args
+    assert call_args.args[0] == "http://localhost:11434/api/chat"
+    assert call_args.kwargs["json"]["model"] == "qwen2.5:3b"
+    assert call_args.kwargs["json"]["format"] == "json"
+    assert call_args.kwargs["json"]["stream"] is False
+
+
+def test_reasoning_agent_calls_diagnose_sync():
+    stub = MagicMock(spec=BaseModelProvider)
+    stub.provider_name = "ollama"
+    stub.analyze.side_effect = AssertionError("reasoning_agent must call diagnose_sync, not analyze")
+    stub.diagnose_sync.return_value = LLMResponse(
+        diagnosis="Stubbed live diagnosis",
+        pattern_id="oom",
+        confidence=0.86,
+        fix_description="Raise heap limit",
+        citations=["oom-1"],
+        provider="ollama",
+        model="qwen2.5:3b",
+        fallback_used=False,
+    )
+    chunks = [{"id": "acme-oom-001", "text": "OOM runbook", "metadata": {"pdf_name": "runbook.pdf", "page": 12}, "score": 0.82}]
+    state = {
+        "tenant": "acme",
+        "sanitized_log": "java.lang.OutOfMemoryError",
+        "retrieved_chunks": chunks,
+        "code_context": {"Dockerfile": "FROM openjdk:17"},
+        "top_score": 0.82,
+        "events": [],
+    }
+
+    with patch("eka.agents.get_llm", return_value=stub):
+        out = reasoning_agent(state)
+
+    stub.analyze.assert_not_called()
+    stub.diagnose_sync.assert_called_once_with(
+        "acme", "java.lang.OutOfMemoryError", chunks, {"Dockerfile": "FROM openjdk:17"}
+    )
+    assert out["llm_response"]["provider"] == "ollama"
+    assert out["llm_response"]["model"] == "qwen2.5:3b"
+    assert out["llm_response"]["fallback_used"] is False
+    assert "Provider: ollama" in out["events"][-1]["detail"]
+
+
+def test_groq_error_logging_redacts_api_key(caplog):
+    fake_secret = "gsk_superSecretKeyValue1234567890"
+    cm, _ = _make_async_client_mock([httpx.NetworkError(f"failed with key {fake_secret}")])
+    provider = GroqModelProvider(api_key=fake_secret, max_retries=1)
+
+    with caplog.at_level(logging.WARNING, logger="eka.providers.groq"):
+        with patch("eka.providers.groq.httpx.AsyncClient", return_value=cm):
+            res = provider.diagnose_sync("acme", "java.lang.OutOfMemoryError", [], {})
+
+    assert res.fallback_used is True
+    assert fake_secret not in caplog.text
+    assert "[REDACTED_GROQ_KEY]" in caplog.text

@@ -162,7 +162,7 @@ def health():
         "version": "1.0.0",
         "llm_provider": settings.llm_provider,
         "embeddings": settings.embeddings,
-        "database": "sqlite/active",
+        "database": "postgresql/active" if settings.database_url.startswith("postgresql") else "sqlite/active",
         "total_users": user_count,
         "total_incidents": incident_count,
         "timestamp": datetime.now(timezone.utc).isoformat(),

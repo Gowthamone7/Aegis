@@ -9,6 +9,8 @@ Defines standardized interfaces and schemas for AI model providers:
 from __future__ import annotations
 
 import abc
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import re
@@ -30,6 +32,9 @@ class LLMResponse:
     fix_description: str
     citations: List[str]
     raw_text: str = ""
+    provider: str = ""
+    model: str = ""
+    fallback_used: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -39,7 +44,24 @@ class LLMResponse:
             "fix_description": self.fix_description,
             "citations": self.citations,
             "raw_text": self.raw_text,
+            "provider": self.provider,
+            "model": self.model,
+            "fallback_used": self.fallback_used,
         }
+
+
+class ProviderUnavailableError(RuntimeError):
+    """Raised when a remote/local model provider cannot complete a request."""
+
+
+def run_coro_sync(coro):
+    """Run an async provider coroutine from sync code (safe even inside a running event loop)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

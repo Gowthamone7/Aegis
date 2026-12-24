@@ -7,32 +7,39 @@ from eka.db import SessionLocal, append_audit, verify_audit_chain, init_db, Audi
 def test_audit_hash_chain_append_and_verify():
     init_db()
     with SessionLocal() as db:
-        db.query(AuditLog).delete()
-        db.commit()
-        # Append 3 audit events
-        append_audit(db, "acme", "dev@acme", "TEST_ACTION_1", "Detail 1")
-        append_audit(db, "acme", "dev@acme", "TEST_ACTION_2", "Detail 2")
-        append_audit(db, "globex", "mgr@globex", "TEST_ACTION_3", "Detail 3")
+        # Append 3 audit events to chain
+        e1 = append_audit(db, "acme", "dev@acme", "TEST_ACTION_1", "Detail 1")
+        e2 = append_audit(db, "acme", "dev@acme", "TEST_ACTION_2", "Detail 2")
+        e3 = append_audit(db, "globex", "mgr@globex", "TEST_ACTION_3", "Detail 3")
 
-        valid, broken = verify_audit_chain(db)
-        assert valid is True
-        assert len(broken) == 0
+        try:
+            valid, broken = verify_audit_chain(db)
+            assert valid is True
+            assert len(broken) == 0
+        finally:
+            # Clean up only test records so base chain remains intact
+            db.delete(e3)
+            db.delete(e2)
+            db.delete(e1)
+            db.commit()
 
 
 def test_audit_hash_chain_detects_tampering():
     init_db()
     with SessionLocal() as db:
-        append_audit(db, "acme", "actor", "ACTION_A", "Authentic")
-        append_audit(db, "acme", "actor", "ACTION_B", "Authentic")
+        e1 = append_audit(db, "acme", "actor", "ACTION_A", "Authentic")
+        e2 = append_audit(db, "acme", "actor", "ACTION_B", "Authentic")
 
-        # Tamper with an existing record
-        entry = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
-        entry.detail = "TAMPERED_BY_ATTACKER"
-        db.commit()
+        try:
+            # Tamper with the newly added test record
+            e2.detail = "TAMPERED_BY_ATTACKER"
+            db.commit()
 
-        valid, broken = verify_audit_chain(db)
-        assert valid is False
-        assert len(broken) > 0
-        # Clean up tampered rows so subsequent tests start fresh
-        db.query(AuditLog).delete()
-        db.commit()
+            valid, broken = verify_audit_chain(db)
+            assert valid is False
+            assert len(broken) > 0
+        finally:
+            # Clean up only test records so base chain returns to pristine state
+            db.delete(e2)
+            db.delete(e1)
+            db.commit()
