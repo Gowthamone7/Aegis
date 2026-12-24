@@ -147,11 +147,11 @@ export default function AuditPage() {
                   <span className="font-mono font-bold text-brand-accent">BLOCK #{log.id}</span>
                   <span className="w-2 h-2 rounded-full bg-brand-success"></span>
                 </div>
-                <div className="text-[11px] font-semibold text-brand-textPrimary truncate">{log.event_type}</div>
+                <div className="text-[11px] font-semibold text-brand-textPrimary truncate">{log.action}</div>
                 <div className="text-[10px] text-brand-textMuted font-mono mt-1">Tenant: {log.tenant}</div>
                 <div className="mt-3 pt-2 border-t border-brand-border/60 space-y-1 text-[9px] font-mono">
                   <div className="text-brand-textMuted truncate">PREV: {log.prev_hash?.slice(0, 12)}…</div>
-                  <div className="text-brand-secondary font-semibold truncate">CURR: {log.current_hash?.slice(0, 12)}…</div>
+                  <div className="text-brand-secondary font-semibold truncate">CURR: {log.hash?.slice(0, 12)}…</div>
                 </div>
               </div>
               {index < Math.min(4, logs.length - 1) && (
@@ -206,7 +206,7 @@ export default function AuditPage() {
                   >
                     <td className="px-6 py-3.5 text-brand-accent font-semibold">#{item.id}</td>
                     <td className="px-6 py-3.5 font-sans font-medium text-brand-textPrimary">
-                      {item.event_type}
+                      {item.action}
                     </td>
                     <td className="px-6 py-3.5 text-brand-textSecondary">
                       {item.actor} @ <span className="uppercase text-brand-secondary font-bold">{item.tenant}</span>
@@ -214,11 +214,13 @@ export default function AuditPage() {
                     <td className="px-6 py-3.5 text-brand-textMuted truncate max-w-[140px]" title={item.prev_hash}>
                       {item.prev_hash ? `${item.prev_hash.slice(0, 10)}…` : 'GENESIS'}
                     </td>
-                    <td className="px-6 py-3.5 text-brand-secondary font-semibold truncate max-w-[140px]" title={item.current_hash}>
-                      {item.current_hash ? `${item.current_hash.slice(0, 10)}…` : 'NULL'}
+                    <td className="px-6 py-3.5 text-brand-secondary font-semibold truncate max-w-[140px]" title={item.hash}>
+                      {item.hash ? `${item.hash.slice(0, 10)}…` : 'NULL'}
                     </td>
                     <td className="px-6 py-3.5 text-brand-textMuted whitespace-nowrap">
-                      {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      {item.timestamp
+                        ? new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                        : '—'}
                     </td>
                     <td className="px-6 py-3.5 text-right whitespace-nowrap">
                       <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand-success bg-brand-success/15 px-2 py-0.5 rounded border border-brand-success/30">
