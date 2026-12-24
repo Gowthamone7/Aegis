@@ -1,0 +1,38 @@
+# Version control
+.git
+.gitignore
+.github
+
+# Node / Frontend artifacts
+node_modules
+**/node_modules
+dashboard/dist
+
+# Python caches & virtual environments
+__pycache__
+**/__pycache__
+*.py[cod]
+*$py.class
+.venv
+venv
+**/.venv
+**/venv
+.pytest_cache
+**/.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Secrets & local environment files (never bake into image)
+.env
+**/.env
+.env.local
+.env.*.local
+
+# Local databases, backups & test artifacts
+*.db
+*.db-shm
+*.db-wal
+*.dump
+*.log
+coverage.xml
+htmlcov
