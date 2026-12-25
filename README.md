@@ -59,7 +59,46 @@ Detect CI/CD failures, investigate root causes with grounded Hybrid RAG, enforce
 ```
 
 ---
+## System Architecture
 
+AEGIS uses a decoupled 3-tier cloud architecture separating the React frontend, the containerized FastAPI agent backend, and PostgreSQL storage:
+
+```mermaid
+flowchart TB
+    User(["Developer / Manager Browser"])
+    
+    subgraph Frontend ["Frontend (Vercel)"]
+        UI["React + Vite + Tailwind CSS\n(aegis-application.vercel.app)"]
+    end
+
+    subgraph Backend ["Backend (Render — Docker Container)"]
+        API["FastAPI + Uvicorn\nREST API + SSE Live Trace Stream"]
+        Auth["OAuth 2.0 & RBAC\n(developer / manager)"]
+        Pipeline["5-Agent Remediation Pipeline"]
+    end
+
+    subgraph Data ["Data Layer (Render)"]
+        DB[("PostgreSQL\n(aegis_db)")]
+    end
+
+    subgraph External ["External Services & LLMs"]
+        Groq["Groq Cloud API\n(openai/gpt-oss-20b)"]
+        Ollama["Ollama Local Fallback\n(qwen2.5:3b)"]
+        GH["GitHub REST API\n(Branches & Pull Requests)"]
+        OAuth["GitHub / Google OAuth 2.0"]
+    end
+
+    User -->|HTTPS| UI
+    UI -->|REST + SSE| API
+    API --> Auth
+    Auth <--> OAuth
+    API --> Pipeline
+    API <--> DB
+    Pipeline <--> Groq
+    Pipeline -.->|Fallback| Ollama
+    Pipeline <--> GH
+
+    
 ## 3. Key Phase 1 Features
 
 - **Multi-Tenant RBAC & OAuth 2.0 SSO:**
