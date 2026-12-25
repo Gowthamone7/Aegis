@@ -43,14 +43,19 @@ services:
       EMBEDDINGS: ${EMBEDDINGS:-hashing}
       SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
       ENV: ${ENV:-prod}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      OAUTH_REDIRECT_BASE_URL: ${OAUTH_REDIRECT_BASE_URL:-http://localhost:8000}
+      OAUTH_DEFAULT_TENANT: ${OAUTH_DEFAULT_TENANT:-acme}
     command: ["sh", "-c", "python -m alembic upgrade head && python -m uvicorn eka.api:app --host 0.0.0.0 --port 8000"]
 
 volumes:
   aegis_pgdata:
-
-SMTP_HOST: ${SMTP_HOST:-}
-SMTP_PORT: ${SMTP_PORT:-587}
-SMTP_USER: ${SMTP_USER:-}
-SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-SMTP_FROM: ${SMTP_FROM:-}
-SMTP_USE_TLS: ${SMTP_USE_TLS:-true}

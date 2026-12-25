@@ -31,6 +31,7 @@ from pydantic import BaseModel
 
 from .config import settings
 from .mailer import send_invite_email
+from .oauth import router as oauth_router
 from .auth import (
     UserContext,
     create_token,
@@ -86,6 +87,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Optional GitHub / Google OAuth 2.0 SSO routes
+app.include_router(oauth_router)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -107,6 +107,35 @@ export function logout() {
   window.location.href = '/login';
 }
 
+export async function getOAuthProviders() {
+  try {
+    const res = await fetch(`${BASE}/auth/oauth/providers`);
+    if (!res.ok) return { github: false, google: false };
+    return await res.json();
+  } catch {
+    return { github: false, google: false };
+  }
+}
+
+export async function completeOAuthLogin(token) {
+  localStorage.setItem('aegis_token', token);
+  try {
+    const res = await fetch(`${BASE}/users/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      throw new Error('Could not complete OAuth session');
+    }
+    const user = await res.json();
+    localStorage.setItem('aegis_user', JSON.stringify(user));
+    return user;
+  } catch (err) {
+    localStorage.removeItem('aegis_token');
+    localStorage.removeItem('aegis_user');
+    throw err;
+  }
+}
+
 export function getCurrentUser() {
   return getUser();
 }

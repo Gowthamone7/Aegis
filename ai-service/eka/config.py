@@ -66,6 +66,16 @@ class Settings(BaseSettings):
     smtp_from: str = Field(default="", alias="SMTP_FROM")
     smtp_use_tls: bool = Field(default=True, alias="SMTP_USE_TLS")
 
+    # ── OAuth 2.0 (optional GitHub & Google SSO) ──────────────────────────────
+    github_client_id: str = Field(default="", alias="GITHUB_CLIENT_ID")
+    github_client_secret: str = Field(default="", alias="GITHUB_CLIENT_SECRET", repr=False)
+    google_client_id: str = Field(default="", alias="GOOGLE_CLIENT_ID")
+    google_client_secret: str = Field(default="", alias="GOOGLE_CLIENT_SECRET", repr=False)
+    oauth_redirect_base_url: str = Field(
+        default="http://localhost:8000", alias="OAUTH_REDIRECT_BASE_URL"
+    )
+    oauth_default_tenant: str = Field(default="acme", alias="OAUTH_DEFAULT_TENANT")
+
     # ── Security ──────────────────────────────────────────────────────────────
     webhook_secret: str = Field(default="changeme-webhook", alias="WEBHOOK_SECRET", repr=False)
     jwt_secret: str = Field(default="changeme-dev-only", alias="JWT_SECRET", repr=False)
