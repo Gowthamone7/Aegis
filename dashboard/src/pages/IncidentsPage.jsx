@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Search,
@@ -318,29 +319,30 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
   };
 
   if (!detail && loading) {
-    return (
+    return createPortal(
       <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
-        <div className="w-full max-w-2xl bg-brand-sidebar border-l border-brand-border h-full p-8 flex items-center justify-center">
+        <div className="w-full max-w-2xl bg-brand-sidebar border-l border-brand-border h-screen max-h-screen p-8 flex items-center justify-center">
           <div className="flex items-center gap-3 text-brand-textMuted text-sm font-mono">
             <RefreshCw className="w-4 h-4 animate-spin text-brand-accent" />
             <span>Loading telemetry investigation...</span>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
   if (!detail) return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end animate-fadeIn">
       {/* Backdrop click to close */}
       <div className="flex-1" onClick={onClose} />
 
       {/* Flyout Drawer */}
-      <div className="w-full max-w-3xl bg-brand-sidebar border-l border-brand-border h-full flex flex-col shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl bg-brand-sidebar border-l border-brand-border h-screen max-h-screen flex flex-col shadow-2xl overflow-hidden">
         {/* Top Header */}
-        <div className="p-6 border-b border-brand-border bg-brand-card/50 flex items-start justify-between gap-4">
+        <div className="shrink-0 p-6 border-b border-brand-border bg-brand-card/50 flex items-start justify-between gap-4">
           <div className="space-y-1.5 flex-1 min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <span className="font-mono text-xs text-brand-accent bg-brand-accent/15 px-2 py-0.5 rounded border border-brand-accent/30 flex items-center gap-1">
@@ -371,7 +373,7 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-brand-border bg-brand-sidebar px-6 gap-6 text-xs font-semibold">
+        <div className="shrink-0 flex border-b border-brand-border bg-brand-sidebar px-6 gap-6 text-xs font-semibold">
           {[
             { id: 'overview', label: 'Overview & Root Cause' },
             { id: 'diff', label: 'CodeGuard Patch' },
@@ -390,28 +392,9 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
             </button>
           ))}
         </div>
-        import {createPortal} from "react-dom";
-
-        // Wrap the modal/drawer return in createPortal
-        return createPortal(
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-          <div className="flex flex-col w-full max-w-2xl h-screen max-h-screen bg-[#0b0f17] border-l border-white/10 overflow-hidden">
-            {/* Header + Tabs */}
-            <div className="shrink-0">
-              ...
-            </div>
-
-            {/* Scrollable Tab Content */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-6">
-              ...
-            </div>
-          </div>
-        </div>,
-        document.body
-        );
 
         {/* Tab Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6 animate-fadeIn">
@@ -651,9 +634,9 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                     Under AEGIS's 3-tier risk policy, incidents falling within the partial-confidence band [0.60, 0.85) require explicit Human-in-the-Loop manager authorization before automated patch execution.
                   </p>
                   <p className="text-[11px] text-brand-textMuted">
-                    • <strong>ALLOW (≥0.85)</strong>: High-confidence cited remediations execute autonomously.<br />
-                    • <strong>CONFIRM [0.60, 0.85)</strong>: Partial-confidence actions mandate manager sign-off.<br />
-                    • <strong>BLOCK (&lt;0.60 or Threat)</strong>: Low confidence, prompt injections, missing citations, or destructive operations are strictly blocked.
+                    - <strong>ALLOW (≥0.85)</strong>: High-confidence cited remediations execute autonomously.<br />
+                    - <strong>CONFIRM [0.60, 0.85)</strong>: Partial-confidence actions mandate manager sign-off.<br />
+                    - <strong>BLOCK (&lt;0.60 or Threat)</strong>: Low confidence, prompt injections, missing citations, or destructive operations are strictly blocked.
                   </p>
                 </div>
 
@@ -836,7 +819,8 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
