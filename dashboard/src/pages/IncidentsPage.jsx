@@ -136,7 +136,7 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
         setTraceSummary(summary);
         setTraceStatus('complete');
         if (rerun) {
-          getIncident(id).then((d) => setDetail(d)).catch(() => {});
+          getIncident(id).then((d) => setDetail(d)).catch(() => { });
         }
       },
       onError: (err) => {
@@ -381,16 +381,34 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`py-3.5 border-b-2 transition -mb-px ${
-                activeTab === tab.id
-                  ? 'border-brand-accent text-brand-accent font-bold'
-                  : 'border-transparent text-brand-textMuted hover:text-brand-textPrimary'
-              }`}
+              className={`py-3.5 border-b-2 transition -mb-px ${activeTab === tab.id
+                ? 'border-brand-accent text-brand-accent font-bold'
+                : 'border-transparent text-brand-textMuted hover:text-brand-textPrimary'
+                }`}
             >
               {tab.label}
             </button>
           ))}
         </div>
+        import {createPortal} from "react-dom";
+
+        // Wrap the modal/drawer return in createPortal
+        return createPortal(
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
+          <div className="flex flex-col w-full max-w-2xl h-screen max-h-screen bg-[#0b0f17] border-l border-white/10 overflow-hidden">
+            {/* Header + Tabs */}
+            <div className="shrink-0">
+              ...
+            </div>
+
+            {/* Scrollable Tab Content */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-6">
+              ...
+            </div>
+          </div>
+        </div>,
+        document.body
+        );
 
         {/* Tab Content Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -633,8 +651,8 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                     Under AEGIS's 3-tier risk policy, incidents falling within the partial-confidence band [0.60, 0.85) require explicit Human-in-the-Loop manager authorization before automated patch execution.
                   </p>
                   <p className="text-[11px] text-brand-textMuted">
-                    • <strong>ALLOW (≥0.85)</strong>: High-confidence cited remediations execute autonomously.<br/>
-                    • <strong>CONFIRM [0.60, 0.85)</strong>: Partial-confidence actions mandate manager sign-off.<br/>
+                    • <strong>ALLOW (≥0.85)</strong>: High-confidence cited remediations execute autonomously.<br />
+                    • <strong>CONFIRM [0.60, 0.85)</strong>: Partial-confidence actions mandate manager sign-off.<br />
                     • <strong>BLOCK (&lt;0.60 or Threat)</strong>: Low confidence, prompt injections, missing citations, or destructive operations are strictly blocked.
                   </p>
                 </div>
@@ -720,13 +738,12 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
                               {parsed.pr_number ? `Pull Request #${parsed.pr_number}` : 'Remediation Pull Request'}
                             </h4>
                             <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded font-mono uppercase border ${
-                                parsed.pr_state === 'merged'
-                                  ? 'bg-purple-950/50 text-purple-300 border-purple-500/40'
-                                  : parsed.pr_state === 'closed'
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-mono uppercase border ${parsed.pr_state === 'merged'
+                                ? 'bg-purple-950/50 text-purple-300 border-purple-500/40'
+                                : parsed.pr_state === 'closed'
                                   ? 'bg-rose-950/50 text-rose-300 border-rose-500/40'
                                   : 'bg-emerald-950/50 text-emerald-300 border-emerald-500/40'
-                              }`}
+                                }`}
                             >
                               {parsed.pr_state === 'merged' ? 'Merged' : parsed.pr_state === 'closed' ? 'Rejected' : 'Open'}
                             </span>
@@ -797,11 +814,10 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
 
                     {prFeedback && (
                       <div
-                        className={`p-2.5 rounded-lg border text-xs font-mono ${
-                          prFeedback.type === 'success'
-                            ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
-                            : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
-                        }`}
+                        className={`p-2.5 rounded-lg border text-xs font-mono ${prFeedback.type === 'success'
+                          ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
+                          : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
+                          }`}
                       >
                         {prFeedback.text}
                       </div>
@@ -915,16 +931,14 @@ export default function IncidentsPage() {
             <button
               key={s.id}
               onClick={() => setFilter(s.id)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition border whitespace-nowrap ${
-                filter === s.id
-                  ? 'bg-brand-accent/20 border-brand-accent/40 text-brand-accent shadow-sm'
-                  : 'bg-brand-elevated border-brand-border text-brand-textSecondary hover:text-brand-textPrimary hover:bg-brand-card'
-              }`}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition border whitespace-nowrap ${filter === s.id
+                ? 'bg-brand-accent/20 border-brand-accent/40 text-brand-accent shadow-sm'
+                : 'bg-brand-elevated border-brand-border text-brand-textSecondary hover:text-brand-textPrimary hover:bg-brand-card'
+                }`}
             >
               <span>{s.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                filter === s.id ? 'bg-brand-accent/30 text-white' : 'bg-brand-sidebar text-brand-textMuted'
-              }`}>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${filter === s.id ? 'bg-brand-accent/30 text-white' : 'bg-brand-sidebar text-brand-textMuted'
+                }`}>
                 {s.count}
               </span>
             </button>
