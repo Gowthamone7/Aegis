@@ -59,6 +59,7 @@ Detect CI/CD failures, investigate root causes with grounded Hybrid RAG, enforce
 ```
 
 ---
+
 ## System Architecture
 
 AEGIS uses a decoupled 3-tier cloud architecture separating the React frontend, the containerized FastAPI agent backend, and PostgreSQL storage:
@@ -97,8 +98,10 @@ flowchart TB
     Pipeline <--> Groq
     Pipeline -.->|Fallback| Ollama
     Pipeline <--> GH
+```
 
-    
+---
+
 ## 3. Key Phase 1 Features
 
 - **Multi-Tenant RBAC & OAuth 2.0 SSO:**
