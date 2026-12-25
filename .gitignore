@@ -38,6 +38,9 @@ out/
 *.db-wal
 *.log
 
+# Database Backups
+backups/
+
 # IDE
 .idea/
 .vscode/
