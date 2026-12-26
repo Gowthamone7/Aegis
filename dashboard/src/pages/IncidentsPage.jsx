@@ -25,6 +25,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { getIncidents, getIncident, streamIncidentTrace, approve, reject, mergeIncidentPR, rejectIncidentPR, getCurrentUser, logout } from '../api.js';
+import AegisLoader from '../components/AegisLoader.jsx';
 
 function StatusPill({ status }) {
   const map = {
@@ -322,10 +323,7 @@ function IncidentInvestigationDrawer({ id, onClose, onRefresh }) {
     return createPortal(
       <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
         <div className="w-full max-w-2xl bg-brand-sidebar border-l border-brand-border h-screen max-h-screen p-8 flex items-center justify-center">
-          <div className="flex items-center gap-3 text-brand-textMuted text-sm font-mono">
-            <RefreshCw className="w-4 h-4 animate-spin text-brand-accent" />
-            <span>Loading telemetry investigation...</span>
-          </div>
+          <AegisLoader size="md" label="Loading telemetry investigation…" />
         </div>
       </div>,
       document.body
@@ -952,9 +950,8 @@ export default function IncidentsPage() {
       {/* Table / Card Container */}
       <div className="bg-brand-card border border-brand-border rounded-xl shadow-card overflow-hidden">
         {loading && incidents.length === 0 ? (
-          <div className="py-20 flex flex-col items-center justify-center gap-3 text-brand-textMuted">
-            <RefreshCw className="w-6 h-6 animate-spin text-brand-accent" />
-            <span className="text-xs font-mono">Loading incident telemetry...</span>
+          <div className="py-20 flex items-center justify-center">
+            <AegisLoader size="md" label="Loading incident telemetry…" />
           </div>
         ) : filtered.length === 0 ? (
           <div className="py-20 text-center space-y-2">

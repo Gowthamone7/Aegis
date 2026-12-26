@@ -24,6 +24,7 @@ import {
   listInvites,
   revokeInvite,
 } from '../api.js';
+import AegisLoader from '../components/AegisLoader.jsx';
 
 export default function SettingsPage() {
   const localUser = getCurrentUser();
@@ -438,7 +439,9 @@ export default function SettingsPage() {
 
           <div className="overflow-x-auto p-5">
             {teamLoading ? (
-              <p className="text-xs text-brand-textMuted font-mono">Loading team members…</p>
+              <div className="py-10 flex items-center justify-center">
+                <AegisLoader size="sm" label="Loading team members…" />
+              </div>
             ) : teamUsers.length === 0 ? (
               <p className="text-xs text-brand-textMuted">No users found.</p>
             ) : (

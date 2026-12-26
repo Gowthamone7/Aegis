@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { getKnowledge, getCurrentUser } from '../api.js';
+import AegisLoader from '../components/AegisLoader.jsx';
 
 export default function KnowledgePage() {
   const user = getCurrentUser();
@@ -77,8 +78,8 @@ export default function KnowledgePage() {
         {/* Runbook List */}
         <div className="space-y-3">
           {loading ? (
-            <div className="p-8 text-center text-xs font-mono text-brand-textMuted bg-brand-card rounded-xl border border-brand-border">
-              Loading indexed runbooks…
+            <div className="p-10 bg-brand-card rounded-xl border border-brand-border flex items-center justify-center">
+              <AegisLoader size="md" label="Loading indexed runbooks…" />
             </div>
           ) : filtered.length === 0 ? (
             <div className="p-8 text-center text-xs text-brand-textMuted bg-brand-card rounded-xl border border-brand-border">

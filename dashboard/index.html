@@ -6,10 +6,82 @@
   <link rel="icon" type="image/png" href="/aegis-logo.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AEGIS</title>
+  <style>
+    body {
+      margin: 0;
+      background-color: #080808;
+      color: #ffffff;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+    }
+
+    .aegis-boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(2, 196, 161, 0.12), transparent 46%),
+        radial-gradient(circle at 55% 58%, rgba(1, 92, 136, 0.14), transparent 52%),
+        #080808;
+    }
+
+    .aegis-boot-ring-wrap {
+      position: relative;
+      width: 96px;
+      height: 96px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .aegis-boot-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background: conic-gradient(from 0deg, #015C88 0%, #02C4A1 45%, #91E0F7 72%, rgba(1, 92, 136, 0.08) 92%, #015C88 100%);
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      animation: aegisBootSpin 1.15s linear infinite;
+      filter: drop-shadow(0 0 10px rgba(2, 196, 161, 0.35));
+    }
+
+    .aegis-boot-logo {
+      width: 58px;
+      height: 58px;
+      border-radius: 14px;
+      object-fit: contain;
+      filter: drop-shadow(0 0 14px rgba(145, 224, 247, 0.25));
+    }
+
+    .aegis-boot-label {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #a1a1aa;
+    }
+
+    @keyframes aegisBootSpin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+  </style>
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div class="aegis-boot" role="status" aria-live="polite">
+      <div class="aegis-boot-ring-wrap">
+        <div class="aegis-boot-ring"></div>
+        <img src="/aegis-logo.png" alt="AEGIS" class="aegis-boot-logo" />
+      </div>
+      <span class="aegis-boot-label">Initializing AEGIS…</span>
+    </div>
+  </div>
   <script type="module" src="/src/main.jsx"></script>
 </body>
 

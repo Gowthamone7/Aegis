@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { getApprovals, approve, reject, getCurrentUser, logout } from '../api.js';
+import AegisLoader from '../components/AegisLoader.jsx';
 
 export default function ApprovalsPage() {
   const user = getCurrentUser();
@@ -223,9 +224,8 @@ export default function ApprovalsPage() {
       {/* Approvals Cards Grid */}
       <div className="space-y-4">
         {loading && approvals.length === 0 ? (
-          <div className="text-center py-12 text-brand-textMuted font-mono text-xs flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin text-brand-accent" />
-            <span>Loading approval queue…</span>
+          <div className="py-16 flex items-center justify-center">
+            <AegisLoader size="md" label="Loading approval queue…" />
           </div>
         ) : filtered.length === 0 ? (
           <div className="bg-brand-card border border-brand-border rounded-xl p-8 text-center text-brand-textMuted text-xs">

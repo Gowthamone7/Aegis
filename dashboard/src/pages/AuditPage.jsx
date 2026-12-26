@@ -15,6 +15,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { getAudit, verifyAudit, getCurrentUser } from '../api.js';
+import AegisLoader from '../components/AegisLoader.jsx';
 
 export default function AuditPage() {
   const user = getCurrentUser();
@@ -187,8 +188,8 @@ export default function AuditPage() {
             <tbody className="divide-y divide-brand-border font-mono text-[11px]">
               {loading ? (
                 <tr>
-                  <td colSpan="7" className="px-6 py-8 text-center text-brand-textMuted">
-                    Reading cryptographic ledger…
+                  <td colSpan="7" className="px-6 py-12 text-center">
+                    <AegisLoader size="md" label="Reading cryptographic ledger…" />
                   </td>
                 </tr>
               ) : logs.length === 0 ? (
