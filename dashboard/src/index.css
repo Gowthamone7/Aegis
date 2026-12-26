@@ -4,10 +4,58 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --aegis-blue: #015C88;
+  --aegis-teal: #02C4A1;
+  --aegis-ice: #91E0F7;
+}
+
 @layer base {
   body {
-    @apply bg-brand-bg text-brand-textPrimary font-sans antialiased selection:bg-brand-accent selection:text-white;
+    @apply bg-brand-bg text-brand-textPrimary font-sans antialiased selection:bg-[#02C4A1]/40 selection:text-white;
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(1, 92, 136, 0.12), transparent 36%),
+      radial-gradient(circle at 88% 8%, rgba(2, 196, 161, 0.08), transparent 32%);
+    background-attachment: fixed;
     overflow-x: hidden;
+  }
+}
+
+@layer components {
+  .aegis-glass {
+    background: linear-gradient(145deg, rgba(20, 22, 26, 0.78), rgba(13, 15, 18, 0.88));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(145, 224, 247, 0.10);
+    box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.65);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  }
+
+  .aegis-glass:hover {
+    border-color: rgba(2, 196, 161, 0.28);
+    box-shadow: 0 8px 30px -10px rgba(2, 196, 161, 0.16), 0 4px 20px -8px rgba(1, 92, 136, 0.22);
+  }
+
+  .aegis-gradient-text {
+    background: linear-gradient(90deg, #91E0F7 0%, #02C4A1 55%, #015C88 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .aegis-gradient-btn {
+    background: linear-gradient(135deg, #015C88 0%, #02C4A1 100%);
+    box-shadow: 0 4px 16px -4px rgba(2, 196, 161, 0.45);
+    transition: filter 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+  }
+
+  .aegis-gradient-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+    box-shadow: 0 6px 22px -4px rgba(2, 196, 161, 0.58);
+  }
+
+  .aegis-kpi-accent-bar {
+    background: linear-gradient(90deg, #015C88 0%, #02C4A1 55%, #91E0F7 100%);
   }
 }
 
@@ -25,10 +73,16 @@
 
 @keyframes pulseGlow {
   0%, 100% {
-    box-shadow: 0 0 15px -3px rgba(45, 99, 201, 0.25);
+    box-shadow: 0 0 15px -3px rgba(2, 196, 161, 0.25);
   }
   50% {
-    box-shadow: 0 0 22px 1px rgba(45, 99, 201, 0.4);
+    box-shadow: 0 0 24px 1px rgba(145, 224, 247, 0.36);
+  }
+}
+
+@keyframes aegisRingSpin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -38,6 +92,14 @@
 
 .animate-pulseGlow {
   animation: pulseGlow 3s ease-in-out infinite;
+}
+
+.aegis-spin-ring {
+  background: conic-gradient(from 0deg, #015C88 0%, #02C4A1 46%, #91E0F7 72%, rgba(1, 92, 136, 0.08) 92%, #015C88 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  animation: aegisRingSpin 1.1s linear infinite;
+  filter: drop-shadow(0 0 8px rgba(2, 196, 161, 0.32));
 }
 
 /* Custom sleek scrollbar for enterprise black SaaS theme */
@@ -53,7 +115,7 @@
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #383838;
+  background: #02C4A1;
 }
 
 /* Code & diff block styling */
