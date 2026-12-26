@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
-  Cpu,
   X,
   Lock,
 } from 'lucide-react';
@@ -96,18 +95,20 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
         className={`fixed top-0 left-0 z-50 h-screen transition-all duration-300 ease-in-out bg-brand-sidebar border-r border-brand-border flex flex-col justify-between ${
           // Desktop sizing
           collapsed ? 'md:w-20' : 'md:w-64'
-        } ${
+          } ${
           // Mobile drawer behavior
           mobileOpen ? 'w-64 translate-x-0' : '-translate-x-full md:translate-x-0'
-        }`}
+          }`}
       >
         {/* Top Header / Brand */}
         <div>
           <div className="h-16 px-4 flex items-center justify-between border-b border-brand-border">
             <div className="flex items-center gap-3 overflow-hidden">
-              <div className="w-9 h-9 rounded-lg bg-brand-accent flex items-center justify-center flex-shrink-0 shadow-sm">
-                <Cpu className="w-5 h-5 text-white" />
-              </div>
+              <img
+                src="/aegis-logo.png"
+                alt="AEGIS Logo"
+                className="w-9 h-9 rounded-lg object-contain flex-shrink-0 shadow-sm"
+              />
               {(!collapsed || mobileOpen) && (
                 <div className="flex flex-col">
                   <span className="font-bold text-sm tracking-tight text-brand-textPrimary flex items-center gap-1.5">
@@ -181,11 +182,10 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
                       key={item.to}
                       to={item.to}
                       onClick={closeMobile}
-                      className={`flex items-center gap-3 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                        active
+                      className={`flex items-center gap-3 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${active
                           ? 'bg-brand-accent/15 text-brand-textPrimary border border-brand-accent/30 font-semibold shadow-sm'
                           : 'text-brand-textSecondary hover:text-brand-textPrimary hover:bg-brand-elevated/70'
-                      }`}
+                        }`}
                       title={collapsed && !mobileOpen ? item.label : undefined}
                     >
                       <Icon className={`w-4 h-4 flex-shrink-0 ${active ? 'text-brand-secondary' : 'text-brand-textMuted'}`} />
