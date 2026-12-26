@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Cpu, ArrowRight, Lock, User, Building2, Mail, UserPlus, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { ArrowRight, Lock, User, Building2, Mail, UserPlus, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { login, signup, previewInvite, getOAuthProviders, completeOAuthLogin } from '../api.js';
 
 export default function LoginPage() {
@@ -139,9 +139,11 @@ export default function LoginPage() {
       <div className="relative w-full max-w-md space-y-6">
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-brand-accent shadow-sm mb-2">
-            <Cpu className="w-6 h-6 text-white" />
-          </div>
+          <img
+            src="/aegis-logo.png"
+            alt="AEGIS Logo"
+            className="w-12 h-12 rounded-xl object-contain mx-auto mb-2 shadow-sm"
+          />
           <h1 className="text-2xl font-bold tracking-tight text-brand-textPrimary">
             AEGIS
           </h1>
@@ -157,22 +159,20 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => switchMode('signin')}
-              className={`py-1.5 rounded-md text-xs font-semibold transition ${
-                mode === 'signin'
+              className={`py-1.5 rounded-md text-xs font-semibold transition ${mode === 'signin'
                   ? 'bg-brand-accent text-white shadow-sm'
                   : 'text-brand-textMuted hover:text-brand-textPrimary'
-              }`}
+                }`}
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => switchMode('signup')}
-              className={`py-1.5 rounded-md text-xs font-semibold transition ${
-                mode === 'signup'
+              className={`py-1.5 rounded-md text-xs font-semibold transition ${mode === 'signup'
                   ? 'bg-brand-accent text-white shadow-sm'
                   : 'text-brand-textMuted hover:text-brand-textPrimary'
-              }`}
+                }`}
             >
               Sign Up
             </button>
