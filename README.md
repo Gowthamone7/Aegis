@@ -1,233 +1,150 @@
 # AEGIS (DevGuard + CodeGuard)
 
-**Trustworthy Multi-Agent AI for Automated CI/CD Incident Diagnosis, Security Governance & Remediation**
+**Multi-agent AI that diagnoses CI/CD failures and proposes fixes, with rules deciding what it is allowed to do.**
 
-Detect CI/CD failures, investigate root causes with grounded Hybrid RAG, enforce deterministic risk governance, open/merge/close real GitHub Pull Requests, and record every action in a tamper-evident SHA-256 audit ledger.
+[Live demo](https://aegis-application.vercel.app) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Configuration](#configuration)
 
----
+<!-- Add a screenshot or short GIF of the incident drawer with the live agent trace here -->
 
-## 1. Live Deployment (Phase 1 Production)
+## Why AEGIS
 
-| Layer | Platform | Details |
+When a pipeline fails, someone has to read logs, find the cause, write a fix and get it approved. An LLM can speed this up, but it shouldn't get unchecked write access to your repository.
+
+AEGIS investigates the failure, drafts a patch and then passes it through a policy gate before anything touches GitHub. Auth, invite, pipeline, approval and PR events are logged to a hash-chained audit ledger.
+
+## How it works
+
+Five agents run in sequence, and each step streams live to the dashboard.
+
+| Step | Agent | What it does |
 |---|---|---|
-| **Frontend** | Vercel | React 18 + Vite 5 + Tailwind CSS — [https://aegis-application.vercel.app](https://aegis-application.vercel.app) |
-| **Backend API** | Render (`aegis-api`) | FastAPI + Uvicorn container (`ghcr.io/gowthamone7/aegis:latest`) — proxied via `dashboard/vercel.json` (`https://aegis-api-xyx4.onrender.com/api/*`) |
-| **Database** | Render PostgreSQL | `aegis_db` (SQLAlchemy 2.0 + `psycopg` 3 + Alembic migrations) |
-| **Container Registry** | GHCR | `ghcr.io/gowthamone7/aegis:latest` & `sha-<commit>` (published automatically by GitHub Actions on push to `main`) |
+| 1 | **Research** | Hybrid retrieval: BM25 and vector search, merged with Reciprocal Rank Fusion (`k=60`) |
+| 2 | **Context Builder** | Collects repository files, scoped against path traversal |
+| 3 | **Reasoning** | Produces a structured diagnosis (Groq, Ollama or offline fallback) |
+| 4 | **Security** | Scans for prompt injection, verifies citations, redacts secrets, checks permissions |
+| 5 | **Executor** | Checks tenant ownership, applies the risk gate, opens the GitHub PR |
 
----
+### Risk gate
 
-## 2. Architecture
+| Decision | Condition | Result |
+|---|---|---|
+| `ALLOW` | score ≥ 0.85 and security checks pass | Remediation runs automatically |
+| `CONFIRM` | 0.60 ≤ score < 0.85 | Waits for a manager or admin |
+| `BLOCK` | score < 0.60, or any detected threat | Stopped, whatever the model's confidence |
 
-```text
-                                 ┌─────────────────────────────────────────┐
-                                 │         User Browser (SPA)              │
-                                 └───────────────────┬─────────────────────┘
-                                                     │ HTTPS
-                                                     ▼
-                                 ┌─────────────────────────────────────────┐
-                                 │   Vercel (dashboard/)                   │
-                                 │   React 18 + Vite + Tailwind CSS        │
-                                 │   vercel.json rewrite: /api/* ────────┐ │
-                                 └───────────────────────────────────────┼─┘
-                                                                         │ REST + SSE
-                                                                         ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│              Render `aegis-api` — Docker (`ghcr.io/gowthamone7/aegis:latest`)          │
-│              FastAPI + Uvicorn (`ai-service/eka/api.py`, port 8000)                    │
-│                                                                                        │
-│  ┌──────────────────────┐  ┌──────────────────────────┐  ┌──────────────────────────┐  │
-│  │ Auth & Multi-Tenant  │  │ 3-Tier Risk Policy Gate  │  │ SHA-256 Forward-Chained  │  │
-│  │ RBAC + Invites +     │  │ ALLOW >= 0.85            │  │ Audit Ledger             │  │
-│  │ OAuth 2.0 (HS256 JWT)│  │ CONFIRM 0.60 - 0.85      │  │ H_i = SHA256(H_{i-1}||d) │  │
-│  │                      │  │ BLOCK < 0.60 / threat    │  │                          │  │
-│  └──────────────────────┘  └──────────────────────────┘  └──────────────────────────┘  │
-│                                                                                        │
-│  ┌──────────────────────────────────────────────────────────────────────────────────┐  │
-│  │                   5-Agent Remediation Pipeline (Live SSE Trace)                  │  │
-│  │  1. Research (Hybrid RAG) → 2. Context Builder → 3. Reasoning (LLM)              │  │
-│  │  → 4. Security (Injection / Citations / RBAC) → 5. Executor (Policy & GitHub PR) │  │
-│  └──────────────────────────────────────────────────────────────────────────────────┘  │
-└──────┬─────────────────────┬──────────────────────┬───────────────────────┬────────────┘
-       │ psycopg 3           │ HTTPS                │ REST API              │ OAuth 2.0
-       ▼                     ▼                      ▼                       ▼
-┌─────────────┐     ┌──────────────────┐   ┌─────────────────┐   ┌───────────────────────┐
-│ PostgreSQL  │     │ Groq / Ollama    │   │ GitHub API      │   │ GitHub & Google       │
-│ (`aegis_db`)│     │ LLMs & Embeds    │   │ (Branches, PRs, │   │ OAuth 2.0 Providers   │
-│ on Render   │     │ (+ Offline Mode) │   │ Merge / Close)  │   │ (Verified Email SSO)  │
-└─────────────┘     └──────────────────┘   └─────────────────┘   └───────────────────────┘
-```
+## Features
 
----
+- **Governed PR lifecycle:** create branches and PRs, track status, then approve and merge or reject and close from the UI.
+- **Live investigation view:** root cause, patch, agent trace (with replay) and approval controls in one drawer.
+- **Multi-tenant access control:** `viewer`, `developer`, `manager` and `admin` roles, enforced server-side on every request.
+- **Sign-in:** GitHub and Google OAuth 2.0, plus single-use expiring invite links (only token hashes are stored).
+- **Audit ledger:** each entry includes the previous entry's SHA-256 hash. Verify the chain at `GET /api/audit/verify`.
 
-## System Architecture
-
-AEGIS uses a decoupled 3-tier cloud architecture separating the React frontend, the containerized FastAPI agent backend, and PostgreSQL storage:
+## Architecture
 
 ```mermaid
-flowchart TB
-    User(["Developer / Manager Browser"])
-    
-    subgraph Frontend ["Frontend (Vercel)"]
-        UI["React + Vite + Tailwind CSS\n(aegis-application.vercel.app)"]
-    end
-
-    subgraph Backend ["Backend (Render — Docker Container)"]
-        API["FastAPI + Uvicorn\nREST API + SSE Live Trace Stream"]
-        Auth["OAuth 2.0 & RBAC\n(developer / manager)"]
-        Pipeline["5-Agent Remediation Pipeline"]
-    end
-
-    subgraph Data ["Data Layer (Render)"]
-        DB[("PostgreSQL\n(aegis_db)")]
-    end
-
-    subgraph External ["External Services & LLMs"]
-        Groq["Groq Cloud API\n(openai/gpt-oss-20b)"]
-        Ollama["Ollama Local Fallback\n(qwen2.5:3b)"]
-        GH["GitHub REST API\n(Branches & Pull Requests)"]
-        OAuth["GitHub / Google OAuth 2.0"]
-    end
-
-    User -->|HTTPS| UI
-    UI -->|REST + SSE| API
-    API --> Auth
-    Auth <--> OAuth
-    API --> Pipeline
-    API <--> DB
-    Pipeline <--> Groq
-    Pipeline -.->|Fallback| Ollama
-    Pipeline <--> GH
+flowchart LR
+    User([Browser]) --> UI[React dashboard<br/>Vercel]
+    UI -->|REST + SSE| API[FastAPI<br/>Docker on Render]
+    API --> Agents[5-agent pipeline]
+    API --> DB[(PostgreSQL)]
+    API --> OAuth[GitHub / Google OAuth]
+    Agents --> LLM[Groq / Ollama / offline]
+    Agents --> GH[GitHub API]
 ```
 
----
+## Tech stack
 
-## 3. Key Phase 1 Features
-
-- **Multi-Tenant RBAC & OAuth 2.0 SSO:**
-  - Tenant-isolated roles (`viewer`, `developer`, `manager`, `admin`) enforced server-side from the database on every request via HS256 JWTs (`ai-service/eka/auth.py`).
-  - Verified **GitHub** (`/user` + `/user/emails`) and **Google** (`/v1/userinfo`) OAuth 2.0 sign-in (`ai-service/eka/oauth.py`) with `HttpOnly`, `SameSite=Lax` CSRF state cookies. Existing users keep their stored tenant and role; new SSO users default to `OAUTH_DEFAULT_TENANT` with role `developer`.
-- **One-Time Expiring Invite Links:**
-  - Managers and admins generate single-use invite links saved to PostgreSQL (`user_invites`) via `POST /api/invites` (only SHA-256 `token_hash` is persisted; raw tokens are returned once).
-  - Supports preview (`GET /api/invites/preview/{token}`), revocation (`DELETE /api/invites/{invite_id}`), atomic consumption during `POST /api/auth/signup`, and cleanup via `python -m eka.maintenance`.
-- **5-Agent Remediation Pipeline with Live SSE Trace Streaming:**
-  1. **Research Agent** — Parallel Hybrid RAG (`BM25Okapi` + dense vector cosine similarity via `nomic-embed-text` / `HashingEmbedder` + Reciprocal Rank Fusion `k=60`).
-  2. **Context Builder** — Safe repository/file context retrieval scoped against path traversal.
-  3. **Reasoning Agent** — Structured diagnosis through the unified LLM provider interface (`Groq`, `Ollama`, or deterministic `offline` fallback).
-  4. **Security Agent** — Prompt-injection scanning, citation verification, output secret redaction (`sanitize_for_output`), and RBAC/tool policy checks.
-  5. **Executor Agent** — Validates incident existence & tenant ownership, enforces risk gating, queues approvals, or executes GitHub remediation.
-  - Streams live step events over Server-Sent Events (`GET /api/incidents/{incident_id}/stream`, consumed via `fetch` + `ReadableStream` so JWTs stay in the `Authorization` header).
-- **3-Tier Risk Governance Gate:**
-  - **`ALLOW` (`>= 0.85`):** Permitted to execute remediation automatically when security invariants pass.
-  - **`CONFIRM` (`0.60 – 0.85`):** Paused in `AWAITING_APPROVAL` for explicit manager/admin authorization.
-  - **`BLOCK` (`< 0.60` or prompt injection / security threat):** Hard-blocked deterministically regardless of LLM confidence score.
-- **Full-Height Incident Investigation Drawer:**
-  - Rendered via React `createPortal` in `dashboard/src/pages/IncidentsPage.jsx` with four tabs:
-    - **Overview & Root Cause**
-    - **CodeGuard Patch**
-    - **5-Agent Trace** (live SSE stream + replay)
-    - **Governance & Approval**
-- **GitHub PR Lifecycle & SHA-256 Audit Ledger:**
-  - Creates branches/PRs (`Gowthamone7/EKA-DevGuard`), fetches live PR status, and provides in-UI **Approve & Merge PR** (`POST /api/incidents/{id}/pr/merge`) and **Reject & Close PR** (`POST /api/incidents/{id}/pr/reject`) controls for managers/admins.
-  - Every auth, invite, pipeline, approval, and PR event is written to the forward-chained SHA-256 `audit_log` and verifiable via `GET /api/audit/verify`.
-
----
-
-## 4. Tech Stack
-
-| Category | Technology |
+| Area | Technology |
 |---|---|
-| **Frontend** | React 18, Vite 5, Tailwind CSS 3, React Router 6, Lucide React |
-| **Backend** | Python 3.14, FastAPI, Uvicorn, Pydantic v2 (`pydantic-settings`), `httpx` |
-| **Database & Migrations** | PostgreSQL (`postgres:16-alpine` in Docker / Render PostgreSQL), SQLAlchemy 2.0, `psycopg` 3, Alembic |
-| **AI & Retrieval** | Groq API, Ollama (`qwen2.5:3b`, `nomic-embed-text`), `rank-bm25` (`BM25Okapi`) + RRF Hybrid RAG, deterministic offline fallback |
-| **Security & Auth** | `bcrypt`, `PyJWT` (HS256), GitHub & Google OAuth 2.0, HMAC SHA-256 webhooks, SHA-256 audit hash chain |
-| **CI/CD & Packaging** | GitHub Actions (`.github/workflows/ci.yml`), multi-stage `Dockerfile`, `docker-compose.yml`, GHCR, Vercel, Render |
+| Frontend | React 18, Vite 5, Tailwind CSS 3, React Router 6 |
+| Backend | Python 3.14, FastAPI, Pydantic v2, httpx |
+| Data | PostgreSQL, SQLAlchemy 2.0, psycopg 3, Alembic |
+| AI | Groq, Ollama (`qwen2.5:3b`, `nomic-embed-text`), `rank-bm25` |
+| Security | bcrypt, PyJWT (HS256), OAuth 2.0, HMAC-signed webhooks |
+| Delivery | GitHub Actions, Docker, GHCR, Render, Vercel |
 
-### Why Docker?
+## Quick start
 
-- **Environment Parity:** Runs the exact same Python 3.14 + Node 20 multi-stage Linux image locally, in CI, and on Render — eliminating "works on Windows, breaks on Linux" issues (e.g., native wheels, line endings, path resolution, and static dashboard serving).
-- **Automated CI/CD to GHCR:** Every push to `main` runs `backend-tests` (against a `postgres:16` service container) and `frontend-build`; only when both pass does GitHub Actions build and push `ghcr.io/gowthamone7/aegis:latest` and `sha-<commit>`.
-- **Portability:** A single container serves both the FastAPI REST/SSE API and the compiled `dashboard/dist` bundle, making AEGIS deployable unchanged to Render, Docker Compose, Fly.io, Cloud Run, or any Kubernetes cluster.
+### Docker (recommended)
 
----
-
-## 5. Local Development (Windows PowerShell)
-
-### Backend (`ai-service/`)
-
-```powershell
-cd C:\RIO\engineering-knowledge-agent\ai-service
-python -m pip install -r requirements.txt
-python -m alembic upgrade head
-python -m uvicorn eka.api:app --reload --host 127.0.0.1 --port 8000
-```
-
-### Frontend (`dashboard/`)
-
-In a second PowerShell window (Vite proxies `/api` and `/webhooks` to `http://localhost:8000`):
-
-```powershell
-cd C:\RIO\engineering-knowledge-agent\dashboard
-npm ci
-npm run dev
-```
-
-Open **`http://localhost:5173`** (or run `npm run build` to have FastAPI serve `dashboard/dist/` directly at `http://127.0.0.1:8000`).
-
-### Docker Compose (Full Local Stack)
-
-```powershell
-cd C:\RIO\engineering-knowledge-agent
-Copy-Item .env.example .env   # Fill in secrets before production use
+```bash
+git clone <your-repo-url> aegis
+cd aegis
+cp .env.example .env    # fill in your secrets
 docker compose up --build
 ```
 
-### Tests & Database Maintenance
+Then open `http://localhost:8000`.
 
-```powershell
-# Backend pytest suite (isolated onto aegis_test_db)
-cd C:\RIO\engineering-knowledge-agent\ai-service
-python -m pytest tests -q
+### Without Docker
 
-# Clean up expired unused invites
-python -m eka.maintenance
-# (Or inside Docker Compose)
-docker compose exec aegis python -m eka.maintenance
+You need Python 3.14, Node 20 and a running PostgreSQL, with `DATABASE_URL` set.
 
-# Timestamped local PostgreSQL backup (writes to gitignored backups/)
-cd C:\RIO\engineering-knowledge-agent
-.\scripts\backup_db.ps1
+```bash
+# Terminal 1: backend
+cd ai-service
+python -m pip install -r requirements.txt
+python -m alembic upgrade head
+python -m uvicorn eka.api:app --reload --port 8000
+
+# Terminal 2: frontend
+cd dashboard
+npm ci
+npm run dev             # http://localhost:5173
 ```
 
-### Key Environment Variables (see `.env.example`)
+## Configuration
+
+See `.env.example` for the full list.
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection URL (`postgresql+psycopg://...`) |
-| `JWT_SECRET` | HS256 signing secret (required `>= 32` bytes when `ENV` is `staging`/`prod`) |
-| `ENV` | `dev`, `staging`, or `prod` |
-| `SEED_DEMO_USERS` | `false` by default; `true` enables demo user seeding |
-| `LLM_PROVIDER`, `GROQ_API_KEY`, `GROQ_MODEL` | LLM routing (`auto`, `groq`, `ollama`, `offline`) |
-| `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL` | Local Ollama inference and embedding config |
-| `EMBEDDINGS` | `hashing`, `ollama`, or `fastembed` |
-| `GITHUB_TOKEN`, `GITHUB_REPOS`, `WEBHOOK_SECRET` | GitHub REST API remediation & HMAC webhook verification |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional GitHub OAuth 2.0 SSO |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google OAuth 2.0 SSO |
-| `OAUTH_REDIRECT_BASE_URL`, `OAUTH_DEFAULT_TENANT` | OAuth callback base URL & default tenant for new SSO users |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS` | Optional SMTP email delivery for invites |
-| `RESEND_API_KEY` | Optional Resend HTTPS API key (port `443`) for invite emails |
+| `DATABASE_URL` | `postgresql+psycopg://...` |
+| `JWT_SECRET` | Signing secret, at least 32 bytes in staging and prod |
+| `ENV` | `dev`, `staging` or `prod` |
+| `LLM_PROVIDER` | `auto`, `groq`, `ollama` or `offline` |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Groq settings |
+| `GITHUB_TOKEN`, `GITHUB_REPOS`, `WEBHOOK_SECRET` | Remediation and webhook verification |
 
----
+<details>
+<summary>Optional settings</summary>
 
-## 6. Phase 2 Roadmap
+| Variable | Purpose |
+|---|---|
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL` | Local inference |
+| `EMBEDDINGS` | `hashing`, `ollama` or `fastembed` |
+| `SEED_DEMO_USERS` | Seed demo accounts (default `false`) |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub sign-in |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in |
+| `OAUTH_REDIRECT_BASE_URL`, `OAUTH_DEFAULT_TENANT` | OAuth callback URL and default tenant |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS` | Invite email over SMTP |
+| `RESEND_API_KEY` | Invite email over HTTPS |
 
-- **Automated Invite Email Delivery (Resend HTTPS API):** `ai-service/eka/mailer.py` already supports the **Resend HTTPS API** (`https://api.resend.com/emails`, port `443`) via `RESEND_API_KEY` (or `SMTP_HOST=smtp.resend.com`) alongside generic `smtplib` SMTP — because Render blocks outbound SMTP ports `465`/`587`. Phase 2 will finalize custom-domain DNS verification and enable fully automated transactional invite emails in production.
-- **Additional Enhancements:** Async/queued background remediation runs, expanded CodeGuard multi-file patch synthesis, Slack/alert webhook routing, and scheduled invite/audit maintenance jobs.
+</details>
 
----
+## Testing and maintenance
 
-## Academic Context
+```bash
+cd ai-service
+python -m pytest tests -q      # uses a separate test database
+python -m eka.maintenance      # removes expired, unused invites
+```
 
-- **Team:** Gowtham M S, Gowtham K C, Jayaprakash L, Ganesh Hugar (B.Tech CSE, REVA University)
-- **Supervisor:** Ravindra Kumar Agriya
+On Windows, `.\scripts\backup_db.ps1` writes a timestamped database backup to `backups/`.
+
+CI runs backend tests and the frontend build on pushes to `main`, and publishes `ghcr.io/gowthamone7/aegis` only if both pass.
+
+## Roadmap
+
+- Automated invite emails in production (pending custom-domain DNS verification)
+- Background and queued remediation runs
+- Multi-file patches in CodeGuard
+- Slack and alert webhooks
+- Scheduled maintenance jobs
+
+## Team
+
+Gowtham M S, Gowtham K C, Jayaprakash L, Ganesh Hugar (B.Tech CSE, REVA University)
+
+**Supervisor:** Ravindra Kumar Agriya
