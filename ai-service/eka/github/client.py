@@ -1019,7 +1019,7 @@ class GitHubClient:
             if "401" in sanitized:
                 err_msg = f"GitHub 401 Unauthorized: Invalid or expired GitHub credentials on {owner_repo}."
             elif "403" in sanitized:
-                err_msg = f"GitHub 403 Forbidden: Personal access token lacks required permissions (Contents: Read/Write, Pull Requests: Read/Write) on {owner_repo}."
+                err_msg = f"GitHub 403 Forbidden on {owner_repo}: {sanitized}"
             elif "404" in sanitized:
                 err_msg = f"GitHub 404 Not Found: Repository '{owner_repo}' or base branch '{base_branch}' not found."
             elif "422" in sanitized:
@@ -1164,7 +1164,7 @@ class GitHubClient:
             if "401" in sanitized:
                 err_msg = f"GitHub 401 Unauthorized: Invalid or expired GitHub credentials on {owner_repo}."
             elif "403" in sanitized:
-                err_msg = f"GitHub 403 Forbidden: Personal access token lacks required permissions (Contents: Read/Write, Pull Requests: Read/Write) on {owner_repo}."
+                err_msg = f"GitHub 403 Forbidden on {owner_repo}: {sanitized}"
             elif "404" in sanitized:
                 err_msg = f"GitHub 404 Not Found: Repository '{owner_repo}' or base branch '{base_branch}' not found."
             elif "422" in sanitized:
@@ -1287,3 +1287,4 @@ class GitHubClient:
                 "error": f"GitHub API request failed for PR #{pr_number}: {type(exc).__name__}",
                 "mock": False,
             }
+
