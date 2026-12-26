@@ -1,46 +1,76 @@
-# AEGIS (DevGuard + CodeGuard)
+# AEGIS
 
-**Multi-agent AI that diagnoses CI/CD failures and proposes fixes, with rules deciding what it is allowed to do.**
+**An AI assistant that finds out why a software update failed, suggests a fix, and asks a person before doing anything it isn’t sure about.**
 
-[Live demo](https://aegis-application.vercel.app) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Configuration](#configuration)
+[Try the live demo](https://aegis-application.vercel.app)
 
-<!-- Add a screenshot or short GIF of the incident drawer with the live agent trace here -->
+<!-- Add a screenshot or short GIF here -->
 
-## Why AEGIS
+## The problem
 
-When a pipeline fails, someone has to read logs, find the cause, write a fix and get it approved. An LLM can speed this up, but it shouldn't get unchecked write access to your repository.
+Apps are updated all the time. Before an update reaches users, it goes through a series of automatic checks, a bit like quality control in a factory. Developers call this **CI/CD**.
 
-AEGIS investigates the failure, drafts a patch and then passes it through a policy gate before anything touches GitHub. Auth, invite, pipeline, approval and PR events are logged to a hash-chained audit ledger.
+When a check fails, the update stops. Someone then has to read long error messages, work out what broke and fix it. This takes time, and everyone waiting for the update is stuck.
+
+## Our solution
+
+AEGIS does the first round of detective work. It reads the failure, looks for the cause, writes a suggested fix and checks that the fix is safe to act on.
+
+Think of it as a junior engineer who works quickly but has a strict supervisor.
 
 ## How it works
 
-Five agents run in sequence, and each step streams live to the dashboard.
+Five AI “agents” (helpers with one job each) pass the problem along:
 
-| Step | Agent | What it does |
+1. **The Researcher** searches for information related to the failure.
+2. **The Organiser** gathers the relevant project files.
+3. **The Investigator** works out what went wrong and suggests a fix.
+4. **The Guard** looks for tricks, leaked passwords, unsupported claims and missing permissions.
+5. **The Doer** carries out the fix, but only as far as the rules allow.
+
+You can watch each step happen live on screen.
+
+## People stay in control
+
+Each suggested fix gets a confidence score from 0 to 1, and that decides what happens next.
+
+| Signal | Score | What happens |
 |---|---|---|
-| 1 | **Research** | Hybrid retrieval: BM25 and vector search, merged with Reciprocal Rank Fusion (`k=60`) |
-| 2 | **Context Builder** | Collects repository files, scoped against path traversal |
-| 3 | **Reasoning** | Produces a structured diagnosis (Groq, Ollama or offline fallback) |
-| 4 | **Security** | Scans for prompt injection, verifies citations, redacts secrets, checks permissions |
-| 5 | **Executor** | Checks tenant ownership, applies the risk gate, opens the GitHub PR |
+| 🟢 Go | 0.85 or higher, and safety checks pass | AEGIS can act on its own |
+| 🟡 Ask first | From 0.60 up to 0.85 | A manager must approve |
+| 🔴 Stop | Below 0.60, or any threat found | AEGIS is blocked |
 
-### Risk gate
+AEGIS also keeps a **logbook** of sign-ins, invites, AI actions and approvals. Each entry is linked to the one before it, so changes to past entries can be detected.
 
-| Decision | Condition | Result |
-|---|---|---|
-| `ALLOW` | score ≥ 0.85 and security checks pass | Remediation runs automatically |
-| `CONFIRM` | 0.60 ≤ score < 0.85 | Waits for a manager or admin |
-| `BLOCK` | score < 0.60, or any detected threat | Stopped, whatever the model's confidence |
+## An example
 
-## Features
+*This is an illustration.* An update fails late at night because a required software component is missing. AEGIS spots the error, traces it to the missing item and drafts the correction. It isn’t fully certain, so it waits. In the morning, a manager reads the explanation and clicks **Approve**.
 
-- **Governed PR lifecycle:** create branches and PRs, track status, then approve and merge or reject and close from the UI.
-- **Live investigation view:** root cause, patch, agent trace (with replay) and approval controls in one drawer.
-- **Multi-tenant access control:** `viewer`, `developer`, `manager` and `admin` roles, enforced server-side on every request.
-- **Sign-in:** GitHub and Google OAuth 2.0, plus single-use expiring invite links (only token hashes are stored).
-- **Audit ledger:** each entry includes the previous entry's SHA-256 hash. Verify the chain at `GET /api/audit/verify`.
+## Who it helps
 
-## Architecture
+- **Developers** spend less time digging through error messages.
+- **Managers** see what the AI wants to do and can say yes or no.
+- **Organisations** get a record of who approved what.
+
+## What’s next
+
+- Sending invitation emails automatically
+- Alerts in team chat tools such as Slack
+- Handling fixes that span several files
+
+## Team
+
+Gowtham M S, Gowtham K C, Jayaprakash L, Ganesh Hugar (B.Tech CSE, REVA University)
+
+**Supervisor:** Ravindra Kumar Agriya
+
+---
+
+## For developers
+
+Everything below is technical detail for running the project.
+
+### Architecture
 
 ```mermaid
 flowchart LR
@@ -53,7 +83,7 @@ flowchart LR
     Agents --> GH[GitHub API]
 ```
 
-## Tech stack
+### Tech stack
 
 | Area | Technology |
 |---|---|
@@ -64,9 +94,9 @@ flowchart LR
 | Security | bcrypt, PyJWT (HS256), OAuth 2.0, HMAC-signed webhooks |
 | Delivery | GitHub Actions, Docker, GHCR, Render, Vercel |
 
-## Quick start
+### Quick start
 
-### Docker (recommended)
+#### Docker (recommended)
 
 ```bash
 git clone <your-repo-url> aegis
@@ -77,7 +107,7 @@ docker compose up --build
 
 Then open `http://localhost:8000`.
 
-### Without Docker
+#### Without Docker
 
 You need Python 3.14, Node 20 and a running PostgreSQL, with `DATABASE_URL` set.
 
@@ -94,7 +124,7 @@ npm ci
 npm run dev             # http://localhost:5173
 ```
 
-## Configuration
+### Configuration
 
 See `.env.example` for the full list.
 
@@ -123,7 +153,7 @@ See `.env.example` for the full list.
 
 </details>
 
-## Testing and maintenance
+### Testing and maintenance
 
 ```bash
 cd ai-service
@@ -134,17 +164,3 @@ python -m eka.maintenance      # removes expired, unused invites
 On Windows, `.\scripts\backup_db.ps1` writes a timestamped database backup to `backups/`.
 
 CI runs backend tests and the frontend build on pushes to `main`, and publishes `ghcr.io/gowthamone7/aegis` only if both pass.
-
-## Roadmap
-
-- Automated invite emails in production (pending custom-domain DNS verification)
-- Background and queued remediation runs
-- Multi-file patches in CodeGuard
-- Slack and alert webhooks
-- Scheduled maintenance jobs
-
-## Team
-
-Gowtham M S, Gowtham K C, Jayaprakash L, Ganesh Hugar (B.Tech CSE, REVA University)
-
-**Supervisor:** Ravindra Kumar Agriya
