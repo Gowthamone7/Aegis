@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="dashboard/public/aegis-logo.png" alt="AEGIS logo" width="200">
+</p>
+
 # AEGIS
 
 **An AI assistant that finds out why a software update failed, suggests a fix, and asks a person before doing anything it isn’t sure about.**
